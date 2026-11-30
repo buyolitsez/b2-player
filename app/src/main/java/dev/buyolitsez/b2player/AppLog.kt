@@ -19,15 +19,19 @@ object AppLog {
     private lateinit var dir: File
     private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     var verbose = false
-    /** Set when a warning or error was written since the last upload. */
+    /** Set when a warning or error was written since the last upload, or the app crashed last time. */
     @Volatile var hasNewProblems = false
 
     fun init(context: Context, verbose: Boolean) {
         dir = File(context.filesDir, "logs").apply { mkdirs() }
         this.verbose = verbose
+        // A crash kills the app before it uploads the log: the next run uploads it.
+        val crashed = File(dir, "crashed")
+        if (crashed.delete()) hasNewProblems = true
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             e("crash", "Uncaught exception in thread ${t.name}", e)
+            runCatching { crashed.createNewFile() }
             previous?.uncaughtException(t, e)
         }
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
