@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -118,6 +119,55 @@ class Assistant(private val ui: Ui) {
         }
     })
 
+    /** "Continue with assistant" is on: the assistant adds tracks to the end of the queue as it plays out. */
+    var radio by mutableStateOf(false); private set
+    /** The assistant is picking the next tracks. */
+    var radioBusy by mutableStateOf(false); private set
+    private var radioJob: Job? = null
+
+    fun startRadio() {
+        if (apiKey.isEmpty()) { ui.toast("Enter a Claude API key in Accounts"); return }
+        radio = true
+        moreRadio(ahead = Int.MAX_VALUE)
+    }
+
+    /** A new queue ends the radio: it continued the old one. */
+    fun stopRadio() {
+        radio = false
+        radioJob?.cancel(); radioJob = null
+        radioBusy = false
+    }
+
+    /** Asks for the next tracks when the queue has at most [ahead] of them left to play. */
+    fun moreRadio(ahead: Int = RADIO_AHEAD) {
+        val cat = ui.app.catalog.value ?: return
+        if (!radio || radioBusy) return
+        val order = ui.playOrder.takeIf { it.size == ui.queueIds.size } ?: ui.queueIds.indices.toList()
+        if (order.size - 1 - order.indexOf(ui.currentIndex) > ahead) return
+        radioBusy = true
+        chat.apiKey = apiKey
+        val liked = when (ui.queueFilter) { LikeFilter.All -> null; LikeFilter.Liked -> true; LikeFilter.NotLiked -> false }
+        // Started lazily: the job is known before it can finish.
+        val job = ui.scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val picks = chat.continueQueue(cat, RADIO_BATCH, liked)
+                AppLog.i("assistant", "Radio: ${picks.size} tracks")
+                if (picks.isEmpty()) { radio = false; ui.toast("The assistant found nothing to add") }
+                else ui.addToEnd(picks)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w("assistant", "Radio failed", e)
+                radio = false
+                ui.toast("The assistant couldn't continue the queue: ${e.message}")
+            } finally {
+                if (radioJob === coroutineContext[Job]) radioBusy = false
+            }
+        }
+        radioJob = job
+        job.start()
+    }
+
     fun clear() {
         if (busy) return
         entries.clear(); chat.clear()
@@ -159,6 +209,11 @@ class Assistant(private val ui: Ui) {
         }
     }
 }
+
+/** Tracks the assistant adds at a time; how many left to play make it add more, or when the queue is scrolled to the end. */
+private const val RADIO_BATCH = 8
+private const val RADIO_AHEAD = 3
+const val RADIO_SCROLL_AHEAD = 30
 
 @UnstableApi
 @Composable
