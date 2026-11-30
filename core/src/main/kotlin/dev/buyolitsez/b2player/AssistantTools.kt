@@ -64,6 +64,44 @@ class AssistantTools(private val host: AssistantHost, val cat: Catalog) {
         return "[$now. " + (if (cur != null) "Now ${if (host.playing) "playing" else "paused"}: ${line(cur)}. Queue: $queue tracks, at ${host.currentIndex + 1}" else "Nothing is playing") + "]"
     }
 
+    /**
+     * The request for "Continue with assistant": the queue around the current track and its end, and what the user
+     * played lately, which [picks] leaves out.
+     */
+    fun continuation(count: Int, liked: Boolean?): String {
+        val ids = host.queueIds
+        val cur = host.currentIndex
+        // The tracks around the current one show where the listening is; the end is what the picks follow.
+        val shown = ((cur - 15..cur + 15) + (ids.size - 10 until ids.size)).filter { it in ids.indices }.distinct().sorted()
+        val queue = buildString {
+            var last = -1
+            for (i in shown) {
+                val t = cat.byId[ids[i]] ?: continue
+                if (last >= 0 && i > last + 1) append("…\n")
+                append(if (i == cur) "▶ " else "").append(line(t)).append('\n')
+                last = i
+            }
+        }
+        val now = System.currentTimeMillis()
+        val week = host.history().filter { it.time > now - RECENT_MS }.mapNotNull { cat.byId[it.trackId] }
+        val month = host.history().filter { it.time > now - 30 * DAY_MS }.mapNotNull { cat.byId[it.trackId] }
+        val artists = month.groupingBy { it.artist }.eachCount().entries.sortedByDescending { it.value }.take(30)
+            .joinToString { "${it.key} (${it.value})" }
+        val only = when (liked) { true -> " Only liked tracks: the queue is filtered to them."; false -> " Only tracks the user hasn't liked: the queue is filtered to them."; null -> "" }
+        return playerState() + "\nPick the next $count tracks to play after the queue.$only\n\n" +
+            "The queue (${ids.size} tracks, ▶ is playing now):\n" + queue +
+            "\nPlayed in the last 7 days, don't pick: " + week.map { handle(it) }.distinct().joinToString(" ").ifEmpty { "nothing" } +
+            "\n\nMost played artists of the last 30 days (plays): " + artists.ifEmpty { "no plays" }
+    }
+
+    /** The tracks of the answer to [continuation], without the queue's, recently played ones and repeats. */
+    fun picks(answer: String, liked: Boolean?): List<Track> {
+        val now = System.currentTimeMillis()
+        val skip = host.queueIds.toHashSet().apply { host.history().forEach { if (it.time > now - RECENT_MS) add(it.trackId) } }
+        return Regex("""\bt(\d+)\b""").findAll(answer).mapNotNull { cat.tracks.getOrNull(it.groupValues[1].toInt()) }
+            .filter { it.id !in skip && (liked == null || host.isLiked(it) == liked) }.distinctBy { it.id }.toList()
+    }
+
     /** [fq] is already folded, once per call: the filters run over every track. */
     private fun matches(field: String, fq: String?) = fq == null || fq in searchFold(field)
 
@@ -206,6 +244,9 @@ class AssistantTools(private val host: AssistantHost, val cat: Catalog) {
     }
 
     companion object {
+        private const val DAY_MS = 86_400_000L
+        /** Tracks played this recently are not picked by [picks]. */
+        private const val RECENT_MS = 7 * DAY_MS
         private const val ITEMS = """"items": {"type": "array", "items": {"type": "string"}, "description": "Track handles (t…) and album handles (a…, meaning all its tracks)"}"""
 
         /** name, description, JSON schema of the input. */

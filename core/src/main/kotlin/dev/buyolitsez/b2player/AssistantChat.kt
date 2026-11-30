@@ -76,7 +76,7 @@ class AssistantChat(private val host: AssistantHost) {
         val start = messages.size
         messages.add(MessageParam.ofUser(t.playerState() + "\n" + text))
         try {
-            converse(t)
+            converse(t, messages, system, radio = false) { host.reply(it) }
         } catch (e: CancellationException) {
             while (messages.size > start + 1) messages.removeAt(messages.size - 1)
             throw e
@@ -87,7 +87,19 @@ class AssistantChat(private val host: AssistantHost) {
         }
     }
 
-    private suspend fun converse(t: AssistantTools) {
+    /**
+     * "Continue with assistant": [count] tracks to play after the queue, like a radio that knows the user's taste.
+     * A request of its own, outside the chat. [liked] keeps to liked (true) or not liked (false) tracks.
+     */
+    suspend fun continueQueue(cat: Catalog, count: Int, liked: Boolean?): List<Track> {
+        val t = AssistantTools(host, cat)
+        val msgs = arrayListOf(MessageParam.ofUser(t.continuation(count, liked)))
+        var answer = ""
+        converse(t, msgs, RADIO + "\n\n" + t.librarySummary(), radio = true) { answer = it }
+        return t.picks(answer, liked).take(count)
+    }
+
+    private suspend fun converse(t: AssistantTools, messages: MutableList<MessageParam>, system: String, radio: Boolean, onText: (String) -> Unit) {
         val c = client ?: AnthropicOkHttpClient.builder().apiKey(apiKey).build().also { client = it }
         while (true) {
             val params = MessageCreateParams.builder()
@@ -96,8 +108,10 @@ class AssistantChat(private val host: AssistantHost) {
                 .system(system)
                 .cacheControl(CacheControlEphemeral.builder().build())
                 .outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.MEDIUM).build())
-                .apply { TOOLS.forEach { addTool(it) } }
-                .addTool(WebSearchTool20260209.builder().maxUses(3L).build())
+                .apply {
+                    if (radio) RADIO_TOOLS.forEach { addTool(it) }
+                    else { TOOLS.forEach { addTool(it) }; addTool(WebSearchTool20260209.builder().maxUses(3L).build()) }
+                }
                 // A request the model refuses is retried on a fallback model chosen by the API.
                 .putAdditionalHeader("anthropic-beta", "server-side-fallback-2026-07-01")
                 .putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
@@ -108,12 +122,12 @@ class AssistantChat(private val host: AssistantHost) {
             host.log(usage(response.usage()))
             messages.add(response.toParam())
             response.content().mapNotNull { it.text().orElse(null)?.text()?.trim() }.filter { it.isNotEmpty() }
-                .forEach { host.reply(it) }
+                .forEach(onText)
             when (response.stopReason().orElse(null)) {
                 StopReason.TOOL_USE -> Unit
                 StopReason.PAUSE_TURN -> continue   // a long web search: send the conversation back to let it finish
-                StopReason.REFUSAL -> { host.reply("Claude declined this request", error = true); return }
-                StopReason.MAX_TOKENS -> { host.reply("The answer was cut off", error = true); return }
+                StopReason.REFUSAL -> { fail(radio, "Claude declined this request"); return }
+                StopReason.MAX_TOKENS -> { fail(radio, "The answer was cut off"); return }
                 else -> return
             }
             val results = response.content().mapNotNull { it.toolUse().orElse(null) }.map { use ->
@@ -126,6 +140,9 @@ class AssistantChat(private val host: AssistantHost) {
             messages.add(MessageParam.ofUserOfContentBlockParams(results))
         }
     }
+
+    /** The chat shows the error; the radio has no chat, so it fails. */
+    private fun fail(radio: Boolean, message: String) { if (radio) error(message) else host.reply(message, error = true) }
 
     private suspend fun runTool(t: AssistantTools, name: String, input: com.fasterxml.jackson.databind.JsonNode): String {
         // Searches go over 18k tracks: off the main thread. The rest touches the player.
@@ -149,6 +166,31 @@ class AssistantChat(private val host: AssistantHost) {
                 .inputSchema(Tool.InputSchema.builder().properties(props.build()).required(node["required"]?.map { it.asText() } ?: emptyList()).build())
                 .build()
         }
+
+        /** The radio only looks: searches and the listening history. */
+        private val RADIO_TOOLS = TOOLS.filter { it.name() in setOf("search_tracks", "search_albums", "listening_stats") }
+
+        private val RADIO = """
+            You are the radio of B2 Player, the user's personal music player: you continue what is playing with tracks
+            from the user's own library, like a radio station that knows their taste. Each request gives the queue and
+            what the user played lately; you pick the next tracks.
+
+            - Continue the mood, energy, genre, language and era of the queue, weighing the last tracks most: they show
+              where the listening is now. Drift gradually; don't jump to something unrelated.
+            - Follow the user's taste: liked tracks and well rated albums (7 and up) weigh most. About a third of the picks
+              should be tracks the user hasn't liked yet that fit just as well: other tracks of liked albums and artists,
+              unrated albums of artists the user loves, similar artists from the library. Avoid albums rated 5 or lower.
+            - Vary artists: no two tracks in a row by one artist, at most two by one artist in a batch, and not the
+              artist of the last track of the queue first.
+            - Never pick tracks of the queue or tracks played in the last days: the request lists them, and they are
+              dropped anyway. Prefer artists the user hasn't heard in the last days to the ones they just played a lot.
+            - Skip intros, interludes, skits, short fragments (under 1:30) and very long tracks (over 12 minutes) unless the
+              queue is made of such.
+            - Find candidates with the search tools (by artist, album, genre, liked_only) and listening_stats. Be quick:
+              two to four searches are usually enough. Use only handles that the searches returned.
+            - Answer with only the chosen track handles in play order, separated by spaces, like "t12 t345 t67", and
+              nothing else.
+        """.trimIndent()
 
         private val SYSTEM = """
             The library is the user's own collection; you control the player with the tools. Reply in the user's language

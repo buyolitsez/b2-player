@@ -180,7 +180,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         shuffle = p.shuffleModeEnabled
         repeat = p.repeatMode
         nextId = p.nextMediaItemIndex.takeIf { it >= 0 }?.let { p.getMediaItemAt(it).mediaId }
-        if (!queueChanged) return
+        if (queueChanged) syncOrder(p)
+        assistant.moreRadio()
+    }
+
+    private fun syncOrder(p: Player) {
         val tl = p.currentTimeline
         val order = if (!p.shuffleModeEnabled || tl.isEmpty) queueIds.indices.toList()
         else generateSequence(tl.getFirstWindowIndex(true).takeIf { it != C.INDEX_UNSET }) {
@@ -286,6 +290,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val cat = app.catalog.value ?: return@launch
         val items = withContext(Dispatchers.IO) { library.mediaItems(q.ids.mapNotNull { cat.byId[it] }) }
         if (items.isEmpty() || controller !== c) return@launch
+        assistant.stopRadio()
         library.queueSource = q.ids
         if (shuffle != null) c.shuffleModeEnabled = shuffle
         c.setMediaItems(items, q.index.coerceIn(0, items.size - 1), q.positionMs)
@@ -317,6 +322,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val start = index.coerceIn(0, tracks.size - 1)
         val before = snapshot()
         val wasShuffled = c.shuffleModeEnabled
+        assistant.stopRadio()
         // "Shuffle" turns shuffle on, a plain play turns it off: an album started with Play plays in order.
         c.shuffleModeEnabled = shuffled
         AppLog.d("ui", "Play ${tracks.size} tracks from ${tracks.first().album.dir}, start $start, shuffle $shuffled")
@@ -488,6 +494,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val before = snapshot() ?: return
         controller?.clearMediaItems()
         library.queueSource = emptyList()
+        assistant.stopRadio()
         scope.launch {
             if (snackbar.showSnackbar("Queue cleared", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) restore(before, false)
         }
