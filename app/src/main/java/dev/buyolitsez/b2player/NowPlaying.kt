@@ -147,7 +147,11 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                 Text("Next", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
                 Text("${next.title} · ${next.artist}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFE6E6E6), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else Text("Queue", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Color(0xFFE6E6E6))
+            } else Text(
+                // Nothing after this track: say so, or that the assistant is adding more.
+                when { !ui.assistant.radio -> "End of queue"; ui.assistant.radioBusy -> "Picking the next tracks…"; else -> "The assistant continues the queue" },
+                Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted,
+            )
             Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
         }
     }
