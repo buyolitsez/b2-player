@@ -138,17 +138,20 @@ fun Pill(text: String, icon: ImageVector? = null, active: Boolean = false, progr
 /**
  * Filled rounded search field without an outline. Each new [focus] above 0 (a tap on a search button) makes it take
  * the focus and open the keyboard, one frame late so that the keyboard hiding on a screen change (see MainActivity)
- * does not close it again. The cross clears the text, and with [onClose] also closes the field.
+ * does not close it again, with the previous text selected. The cross clears the text, and with [onClose] also closes the field.
  */
 @Composable
 fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String, focus: Int = 0, onClose: (() -> Unit)? = null) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
-    LaunchedEffect(focus) { if (focus > 0) { awaitFrame(); runCatching { requester.requestFocus() }; keyboard?.show() } }
     // With the cursor at the end of the text it starts with: a String field would put it before the text.
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
+    // The previous text comes selected, so typing replaces it and a tap in the field lets one edit it.
+    LaunchedEffect(focus) {
+        if (focus > 0) { field = field.copy(selection = TextRange(0, field.text.length)); awaitFrame(); runCatching { requester.requestFocus() }; keyboard?.show() }
+    }
     TextField(
         field, { field = it; if (it.text != value) onChange(it.text) }, Modifier.focusRequester(requester).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), singleLine = true,
         placeholder = { Text(placeholder, color = Faint) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
