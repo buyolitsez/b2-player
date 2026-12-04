@@ -28,6 +28,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InterruptedIOException
+import java.net.SocketException
+import java.net.UnknownHostException
 
 enum class Tab(val title: String) { Library("Library"), Playlists("Playlists"), Search("Search") }
 
@@ -91,6 +94,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     var searchTaps by mutableIntStateOf(0)
     val stacks = mutableStateMapOf<Tab, List<Screen>>()
     var status by mutableStateOf<String?>(null)
+    /** The last sync failed for lack of network: nothing is shown for it, and it runs again when the network is back. */
+    var offline by mutableStateOf(false)
     var query by mutableStateOf("")
     /** Bumped when likes, playlists or downloads change, so lists re-read them. */
     var version by mutableIntStateOf(0)
@@ -772,6 +777,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     private fun syncInBackground(block: () -> Unit) = scope.launch {
         val err = withContext(Dispatchers.IO) { runCatching(block).exceptionOrNull() }
         if (err is B2.ReadOnlyKey) AppLog.i("sync", "Read-only B2 key: local changes are not uploaded")
+        else if (err != null && isNetworkError(err)) { offline = true; AppLog.i("sync", "Offline: ${err.message}") }
         else if (err != null) { status = SYNC_FAILED + err.message; AppLog.w("sync", "Sync failed", err) }
         else if (status?.startsWith(SYNC_FAILED) == true) status = null
     }
@@ -783,15 +789,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     fun refreshCatalog() = scope.launch {
         if (!app.b2.settings.complete) return@launch
         status = UPDATING
-        status = try {
-            app.refreshCatalog()
-            version++
-            null
-        } catch (e: Exception) {
-            AppLog.e("catalog", "Library update failed", e)
-            "Couldn't load the library: ${e.message}"
-        }
-        if (status != null) return@launch
+        val err = try { app.refreshCatalog(); version++; null } catch (e: Exception) { e }
+        status = null
+        offline = err != null && isNetworkError(err)
+        if (offline) { AppLog.i("catalog", "Offline: ${err?.message}"); return@launch }
+        if (err != null) { AppLog.e("catalog", "Library update failed", err); status = "Couldn't load the library: ${err.message}"; return@launch }
         // Likes, playlists and history sync after the library is already usable.
         val syncStarted = System.currentTimeMillis()
         syncInBackground {
@@ -807,6 +809,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         version++
     }
 }
+
+/** No connection or DNS, as opposed to an error from B2 itself. */
+fun isNetworkError(e: Throwable) = e is UnknownHostException || e is SocketException || e is InterruptedIOException
 
 /** Play, preparing first: a queue restored at start is left unprepared until it is played. */
 fun Player.resume() { if (playbackState == Player.STATE_IDLE) prepare(); play() }

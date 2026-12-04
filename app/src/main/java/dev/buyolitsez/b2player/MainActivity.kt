@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -68,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.work.WorkManager
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
@@ -115,6 +118,19 @@ class MainActivity : ComponentActivity() {
                     if (stale && ui.status != Ui.UPDATING) ui.refreshCatalog()
                     delay(60_000)
                 }
+            }
+        }
+        // A sync that failed for lack of network runs again when the network is back or the app is opened again.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val cm = getSystemService(ConnectivityManager::class.java)
+                val callback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        lifecycleScope.launch { if (ui.offline && ui.status != Ui.UPDATING) ui.refreshCatalog() }
+                    }
+                }
+                cm.registerDefaultNetworkCallback(callback)
+                try { awaitCancellation() } finally { cm.unregisterNetworkCallback(callback) }
             }
         }
         // What cmus plays, on return to the app and then as often as Ui.nextHandoffCheck says.
@@ -392,7 +408,11 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                         when {
                             screen == Screen.Settings -> SettingsScreen(ui, full)
                             screen == Screen.Accounts -> AccountsScreen(ui)
-                            c == null || full == null -> Placeholder(if (ui.status == Ui.UPDATING || ui.library.catalogFile.exists()) "Loading the library…" else "The library isn't loaded yet")
+                            c == null || full == null -> Placeholder(when {
+                                ui.status == Ui.UPDATING || ui.library.catalogFile.exists() -> "Loading the library…"
+                                ui.offline -> "No connection. The library loads when it is back"
+                                else -> "The library isn't loaded yet"
+                            })
                             screen == Screen.Downloads -> DownloadsScreen(ui, full)
                             screen == Screen.Assistant -> AssistantScreen(ui)
                             screen is Screen.SoulseekView -> SoulseekScreen(ui, screen.query)
