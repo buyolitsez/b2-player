@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -87,7 +88,8 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         Slider(
             value = dragging ?: (pos.toFloat() / dur).coerceIn(0f, 1f),
             onValueChange = { dragging = it },
-            onValueChangeFinished = { dragging?.let { ui.remote = null; c.seekTo((it * dur).toLong()) }; dragging = null },
+            // Keeps the thumb where it was let go instead of the old position until the next poll.
+            onValueChangeFinished = { dragging?.let { pos = (it * dur).toLong(); ui.remote = null; c.seekTo(pos) }; dragging = null },
             modifier = Modifier.height(20.dp),
             thumb = { Box(Modifier.size(12.dp).background(white, CircleShape)) },
             track = { st ->
@@ -103,7 +105,9 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         )
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             val at = (dragging?.let { it * dur } ?: pos.toFloat()) / 1000.0
-            Text(formatTime(at), style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
+            // Equal sides and even digits, so the buttons in the middle stay put while the times change.
+            val time = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
+            Text(formatTime(at), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Small steps for long tracks and concerts.
                 SmallIcon(Icons.Default.Replay10, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) - 10_000).coerceAtLeast(0); ui.remote = null; c.seekTo(pos) }
@@ -114,7 +118,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                     style = MaterialTheme.typography.labelSmall, color = if (lite) accent else Color(0xFF9A9A9A))
                 SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) + 30_000).coerceAtMost(dur); ui.remote = null; c.seekTo(pos) }
             }
-            Text("-" + formatTime((t.duration - at).coerceAtLeast(0.0)), style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
+            Text("-" + formatTime((t.duration - at).coerceAtLeast(0.0)), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { c.shuffleModeEnabled = !ui.shuffle }
