@@ -394,9 +394,11 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
         ) { pad ->
             // The list runs under the panel at the bottom and pads its end instead.
             CompositionLocalProvider(LocalListBottom provides pad.calculateBottomPadding()) {
-                // Not in the assistant's chat, where the keyboard stays while reading back.
+                // Not in the assistant's chat, where the keyboard stays while reading back, nor in the settings,
+                // whose list scrolls by itself to bring the field being typed in above the keyboard.
+                val keepsKeyboard = screen == Screen.Assistant || screen == Screen.Settings || screen == Screen.Accounts
                 Column(Modifier.fillMaxSize().hazeSource(haze).padding(top = pad.calculateTopPadding())
-                    .then(if (screen == Screen.Assistant) Modifier else Modifier.nestedScroll(hideKeyboardOnScroll))) {
+                    .then(if (keepsKeyboard) Modifier else Modifier.nestedScroll(hideKeyboardOnScroll))) {
                     ui.status?.let {
                         val progress = it == Ui.UPDATING
                         Text(it, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = if (progress) Muted else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
