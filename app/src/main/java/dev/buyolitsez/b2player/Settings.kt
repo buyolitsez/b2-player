@@ -53,7 +53,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
             )
         }
     }
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalListBottom.current + 24.dp)) {
+    Column(Modifier.fieldsScroll()) {
         ScreenTitle("Settings")
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Gray1)
@@ -198,7 +198,7 @@ private fun folderPath(tree: Uri): String? {
 fun AccountsScreen(ui: Ui) {
     val app = ui.app
     ui.version
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = LocalListBottom.current + 24.dp)) {
+    Column(Modifier.fieldsScroll()) {
         ScreenTitle("Accounts")
         SettingsGroup("Backblaze B2") {
             val s = remember { app.b2.settings }
@@ -264,6 +264,18 @@ fun AccountsScreen(ui: Ui) {
         }
         }
     }
+}
+
+/**
+ * The settings list runs under the panel at the bottom; with the keyboard open it ends above the panel instead,
+ * so the field being typed in scrolls up into view rather than staying under the keyboard.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Modifier.fieldsScroll(): Modifier {
+    val bottom = LocalListBottom.current
+    val ime = WindowInsets.isImeVisible
+    return padding(bottom = if (ime) bottom else 0.dp).verticalScroll(rememberScrollState()).padding(bottom = if (ime) 24.dp else bottom + 24.dp)
 }
 
 /** Text fields and their button inside a settings group. */
