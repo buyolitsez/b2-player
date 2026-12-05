@@ -12,7 +12,8 @@ import java.util.concurrent.Executors
  * The shared queue, written by the phone or by cmus on the computer: the tracks played before the current one,
  * the current one and the ones after it, and the position. "queue" starts at the current track, as before "past" was added.
  */
-data class Handoff(val past: List<String>, val queue: List<String>, val positionMs: Long, val playing: Boolean, val time: Long, val device: String) {
+/** [to]: the device asked to play it now, "phone" from cmus or "mac" / "arch" from here. */
+data class Handoff(val past: List<String>, val queue: List<String>, val positionMs: Long, val playing: Boolean, val time: Long, val device: String, val to: String = "") {
     val trackId get() = queue.first()
 
     /**
@@ -36,13 +37,19 @@ class Handoffs(context: Context) {
     /** What the other device played and the phone has not taken over yet. */
     var offer by mutableStateOf<Handoff?>(null)
 
+    /** Set before a pause: the computer that pause hands the queue to, so it plays on there. */
+    @Volatile var sendTo: String? = null
+
     /** On play, pause and track change. Only the newest version of the file is kept in the bucket. */
     fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean) {
         val now = System.currentTimeMillis()
         offer = null
         prefs.edit().putLong("written", now).apply()
+        val to = sendTo.takeIf { !playing }
+        if (!playing) sendTo = null
         val json = JSONObject().put("version", 1).put("track", queue.first()).put("past", JSONArray(past)).put("queue", JSONArray(queue))
             .put("position_ms", positionMs).put("playing", playing).put("time", now).put("device", "phone")
+        if (to != null) json.put("to", to)
         writer.execute {
             runCatching {
                 val id = b2.upload(KEY, json.toString(1).toByteArray(), "application/json")
@@ -61,7 +68,7 @@ class Handoffs(context: Context) {
         val o = b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()) } ?: return null
         fun ids(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.getString(it) } }
         val h = Handoff(ids("past").orEmpty(), ids("queue") ?: listOf(o.getString("track")), o.getLong("position_ms"),
-            o.optBoolean("playing"), o.getLong("time"), o.getString("device"))
+            o.optBoolean("playing"), o.getLong("time"), o.getString("device"), o.optString("to"))
         return h.takeIf { it.device != "phone" && it.time > prefs.getLong("written", 0) && (it.playing || it.time > prefs.getLong("dismissed", 0)) }
     }
 

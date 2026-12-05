@@ -66,6 +66,8 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         ui.trackMenu = Ui.TrackMenuRequest(t, null) { close ->
             MenuItem("Sleep timer", Icons.Default.Bedtime, close) { sleep = true }
             MenuItem("Equalizer", Icons.Default.Equalizer, close) { ui.open(Screen.EqualizerView) }
+            // cmus there plays on from this spot.
+            if (ui.playing) for (d in listOf("Mac", "Arch")) MenuItem("Play on $d", Icons.Default.Computer, close) { ui.playOn(d.lowercase()) }
         }
     }
     // Title, buttons, seek bar; [fill] pushes "Next" to the bottom in portrait.

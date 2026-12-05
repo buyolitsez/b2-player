@@ -536,6 +536,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val past = h.past.filter { it in byId }
         val ids = past + h.queue.filter { it in byId }
         val live = remoteAt(h)
+        // Sent here from cmus a moment ago: plays on at once.
+        val play = h.to == "phone" && System.currentTimeMillis() - h.time < 10 * 60_000
         val (index, pos) = live ?: (past.size to h.positionNow((t.duration * 1000).toLong()))
         remote = h.takeIf { live != null }
         remoteIndex = index
@@ -544,6 +546,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             takenIds = ids
             // While it plays the position moves on by itself here, so only a new track needs a seek.
             if (c.currentMediaItemIndex != index || live == null && abs(c.currentPosition - pos) > 1000) c.seekTo(index, pos)
+            if (play) c.play()
             return
         }
         val taken = takenIds
@@ -552,7 +555,15 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         filterJob?.cancel()
         prefs.queueFilter.set(LikeFilter.All.name)
         // The queue comes in the order it played there, so shuffle would only scramble it.
-        restore(SavedQueue("", ids, index, pos), play = false, shuffle = false)
+        restore(SavedQueue("", ids, index, pos), play = play, shuffle = false)
+    }
+
+    /** Pauses here and has cmus on [device] play on from this spot, with this queue; it shows here as playing there. */
+    fun playOn(device: String) {
+        val c = controller ?: return
+        AppLog.d("ui", "Play on $device")
+        app.handoffs.sendTo = device
+        c.pause()
     }
 
     /**
@@ -607,12 +618,12 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     /**
      * When to look at what the other device plays next: a moment after its track ends while it plays, so the
-     * next one shows at once, and at least every 10 s for a pause or a skip there; every 15 s while nothing plays,
+     * next one shows at once, and at least every 10 s for a pause or a skip there; every 5 s while nothing plays, for a queue sent here from cmus,
      * and once a minute while this phone plays.
      */
     fun nextHandoffCheck(last: Long): Long {
         if (playing) return last + 60_000
-        val (i, pos) = remoteAt() ?: return last + 15_000
+        val (i, pos) = remoteAt() ?: return last + 5_000
         val t = queueIds.getOrNull(i)?.let { app.catalog.value?.byId?.get(it) } ?: return last + 10_000
         val end = System.currentTimeMillis() + (t.duration * 1000).toLong() - pos + 2500
         return if (end > last) minOf(end, last + 10_000) else last + 10_000
