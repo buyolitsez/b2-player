@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
                     if (System.currentTimeMillis() >= ui.nextHandoffCheck(last)) {
                         last = System.currentTimeMillis()
                         runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }
-                            .onSuccess { app.handoffs.offer = it }.onFailure { AppLog.w("handoff", "Now playing fetch failed", it) }
+                            .onSuccess { h -> h?.let(ui::takeOver) }.onFailure { AppLog.w("handoff", "Now playing fetch failed", it) }
                     }
                     delay(1000)
                 }
@@ -228,9 +228,6 @@ private val tabIcons: Map<Tab, ImageVector> = mapOf(
 @Composable
 fun Root(ui: Ui, importM3u: () -> Unit) {
     val cat by ui.app.catalog.collectAsState()
-    // What cmus played takes the place of this queue as soon as the catalog and the player are there.
-    val handoff = ui.app.handoffs.offer
-    LaunchedEffect(handoff, cat, ui.controller) { handoff?.let(ui::takeOver) }
     LaunchedEffect(ui.remote, ui.controller) { ui.followRemote() }
     val stack = ui.stack()
     val screen = stack.last()
