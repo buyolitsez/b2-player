@@ -531,13 +531,19 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val c = controller ?: return
         val byId = app.catalog.value?.byId ?: return
         val t = byId[h.trackId] ?: return
-        if (playing) return
+        if (playing) {
+            // Sent from here to cmus, which plays now: the phone stops without writing over that.
+            if (h.from != "phone" || !h.playing) return
+            app.handoffs.quiet = true
+            c.pause()
+        }
         app.handoffs.taken(h)
         val past = h.past.filter { it in byId }
         val ids = past + h.queue.filter { it in byId }
         val live = remoteAt(h)
         // Sent here from cmus a moment ago: plays on at once.
         val play = h.to == "phone" && System.currentTimeMillis() - h.time < 10 * 60_000
+        if (play) app.handoffs.from = h.device
         val (index, pos) = live ?: (past.size to h.positionNow((t.duration * 1000).toLong()))
         remote = h.takeIf { live != null }
         remoteIndex = index
@@ -558,12 +564,14 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         restore(SavedQueue("", ids, index, pos), play = play, shuffle = false)
     }
 
-    /** Pauses here and has cmus on [device] play on from this spot, with this queue; it shows here as playing there. */
+    /**
+     * Has cmus on [device] play on from this spot, with this queue. The phone plays until cmus does, then pauses
+     * and shows it playing there.
+     */
     fun playOn(device: String) {
         val c = controller ?: return
         AppLog.d("ui", "Play on $device")
-        app.handoffs.sendTo = device
-        c.pause()
+        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true, to = device)
     }
 
     /**
@@ -612,6 +620,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     /** Play here, from where the other device has got to. */
     fun resume(c: Player) {
         if (queueIds == takenIds) remoteAt()?.let { (i, pos) -> c.seekTo(i, pos) }
+        // cmus stops once it sees the phone play
+        remote?.let { if (it.playing) app.handoffs.from = it.device }
         remote = null
         c.resume()
     }
@@ -622,7 +632,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      * and once a minute while this phone plays.
      */
     fun nextHandoffCheck(last: Long): Long {
-        if (playing) return last + 60_000
+        // sent to cmus a moment ago: pause here as soon as it plays
+        if (playing) return last + if (System.currentTimeMillis() - app.handoffs.sentAt < 30_000) 1000 else 60_000
         val (i, pos) = remoteAt() ?: return last + 5_000
         val t = queueIds.getOrNull(i)?.let { app.catalog.value?.byId?.get(it) } ?: return last + 10_000
         val end = System.currentTimeMillis() + (t.duration * 1000).toLong() - pos + 2500

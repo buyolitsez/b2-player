@@ -83,8 +83,13 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, white, 24.dp, Modifier.offset(x = 10.dp)) { ui.toggleLike(t) }
         }
         // The line is always there, so the controls don't jump when a timer is set.
-        val label = ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)}" } ?: sleepLabel(ui)
-        Text(label ?: "", Modifier.padding(top = 2.dp).then(if (label != null && ui.remote == null) Modifier.clickable { sleep = true } else Modifier),
+        // While cmus plays, a tap plays on here and stops it there.
+        val label = ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)} · Play here" } ?: sleepLabel(ui)
+        Text(label ?: "", Modifier.padding(top = 2.dp).then(when {
+                ui.remote != null -> Modifier.clickable { ui.resume(c) }
+                label != null -> Modifier.clickable { sleep = true }
+                else -> Modifier
+            }),
             style = MaterialTheme.typography.bodySmall, color = accent)
         Spacer(Modifier.height(8.dp))
         Slider(
