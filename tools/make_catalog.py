@@ -357,6 +357,24 @@ def merge_discs(albums, lyrics_dir):
             write_lyrics(os.path.join(lyrics_dir, first["id"] + ".json"), lyrics)
 
 
+def unify_artist_case(albums):
+    """Spells an artist the same way everywhere ("Замай", not also "ЗАМАЙ"): the spelling of
+    most albums wins, on a tie the one with fewer capitals."""
+    counts = collections.Counter(al["artist"] for al in albums)
+    best = {}
+    for name, n in counts.items():
+        b = best.get(name.casefold())
+        if b is None or (n, -sum(c.isupper() for c in name)) > (counts[b], -sum(c.isupper() for c in b)):
+            best[name.casefold()] = name
+    for al in albums:
+        al["artist"] = best[al["artist"].casefold()]
+        for t in al["tracks"]:
+            if "artist" in t:
+                t["artist"] = best.get(t["artist"].casefold(), t["artist"])
+                if t["artist"] == al["artist"]:
+                    del t["artist"]
+
+
 def keep_bucket_only(out_albums, root, previous, bucket_files, lyrics_dir, old_lyrics):
     """Add the tracks of the previous catalog whose file is no longer in the
     library but is still in the bucket."""
@@ -543,6 +561,7 @@ def main():
     if a.previous and a.bucket_files and not a.only:
         keep_bucket_only(out_albums, root, a.previous, a.bucket_files, lyrics_dir, old_lyrics)
     merge_discs(out_albums, lyrics_dir)
+    unify_artist_case(out_albums)
     out_albums.sort(key=lambda x: (x["artist"].lower(), x["year"] or 0, x["title"].lower()))
     catalog = {"version": 1, "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                "musicPrefix": "music/", "albums": out_albums}
