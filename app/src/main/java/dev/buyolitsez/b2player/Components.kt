@@ -437,10 +437,10 @@ fun AddToPlaylistDialog(ui: Ui) {
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("New playlist name") })
             }
         },
-        confirmButton = {
+        confirmButton = { TextButton({ ui.addToPlaylist = null }) { Text(if (single != null) "Done" else "Cancel") } },
+        dismissButton = {
             TextButton({ ui.createPlaylist(name, tracks); ui.addToPlaylist = null }, enabled = name.isNotBlank()) { Text("Create") }
         },
-        dismissButton = { TextButton({ ui.addToPlaylist = null }) { Text(if (single != null) "Done" else "Cancel") } },
     )
 }
 
