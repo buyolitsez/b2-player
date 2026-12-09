@@ -692,7 +692,11 @@ private enum class Period(val label: String, val days: Int?) { Week("7 days", 7)
 @Composable
 fun HistoryScreen(ui: Ui, cat: Catalog) {
     var period by remember { mutableStateOf(Period.Month) }
-    val plays = remember(ui.version) { ui.app.history.all() }
+    var device by remember { mutableStateOf<String?>(null) }
+    val allPlays = remember(ui.version) { ui.app.history.all() }
+    // Plays from before cmus wrote history have no device; they are all from the phone.
+    val devices = remember(allPlays) { allPlays.map { it.device.ifEmpty { History.DEVICE } }.distinct().sorted() }
+    val plays = remember(allPlays, device) { if (device == null) allPlays else allPlays.filter { it.device.ifEmpty { History.DEVICE } == device } }
     val since = period.days?.let { System.currentTimeMillis() - it * 86_400_000L } ?: 0L
     val inPeriod = remember(plays, period) { plays.filter { it.time >= since } }
     // Every play of the period by day, newest first, for "what was that yesterday evening".
@@ -709,6 +713,15 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
     val topArtists = remember(inPeriod) {
         inPeriod.mapNotNull { cat.byId[it.trackId]?.album?.artist }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(10)
     }
+    val topAlbums = remember(inPeriod) {
+        inPeriod.mapNotNull { cat.byId[it.trackId]?.album }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(10)
+    }
+    // Albums played through (at least half of their tracks) in the period, to rate them for the diary.
+    val listened = remember(inPeriod) {
+        inPeriod.asReversed().mapNotNull { cat.byId[it.trackId] }.distinct().groupBy { it.album }
+            .filter { (a, played) -> a.tracks.size >= 3 && played.size * 2 >= a.tracks.size }.keys.toList()
+    }
+    val unrated = listened.filter { ui.rating(it) == null }
     val forgotten = remember(plays) {
         val halfYear = System.currentTimeMillis() - 180 * 86_400_000L
         plays.mapNotNull { p -> cat.byId[p.trackId]?.album?.let { it to p.time } }
@@ -722,6 +735,10 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Period.entries.forEach { p -> Pill(p.label, active = p == period) { period = p } }
             }
+            if (devices.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("All devices", active = device == null) { device = null }
+                devices.forEach { d -> Pill(d.replaceFirstChar { it.uppercase() }, active = d == device) { device = d } }
+            }
             Text(
                 "${plays(inPeriod.size)} · ${formatTime(inPeriod.sumOf { cat.byId[it.trackId]?.duration ?: 0.0 })} listened",
                 Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium,
@@ -732,6 +749,15 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
         itemsIndexed(topTracks, key = { _, p -> "t" + p.first.id }) { i, (t, n) ->
             TrackRow(ui, t, showCover = true, onClick = { ui.play(topTracks.map { it.first }, i) }, subtitle = "${plays(n)} · ${t.artist}")
         }
+        if (unrated.isNotEmpty()) item { SectionTitle("Listened, not rated") }
+        items(unrated, key = { "u" + it.id }) { a ->
+            Column {
+                AlbumRow(ui, a)
+                Box(Modifier.padding(start = 82.dp, end = 20.dp, bottom = 8.dp)) { RatingPicker(null) { ui.setRating(a, it) } }
+            }
+        }
+        if (topAlbums.isNotEmpty()) item { SectionTitle("Top albums") }
+        items(topAlbums, key = { "b" + it.key.id }) { (a, n) -> AlbumRow(ui, a, "${plays(n)} · ${a.artist}") }
         if (topArtists.isNotEmpty()) item { SectionTitle("Top artists") }
         items(topArtists, key = { "a" + it.key }) { (name, n) -> ArtistRow(ui, name, albumsOf[name].orEmpty(), plays(n), Tab.Library) }
         if (forgotten.isNotEmpty()) item { SectionTitle("Haven't played in a while") }
