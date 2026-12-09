@@ -528,10 +528,16 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      * unless it came from the last take-over itself.
      */
     fun takeOver(h: Handoff) {
+        if (h.device == sending) { sending = null; handoffNote = null }
         val c = controller ?: return
         val byId = app.catalog.value?.byId ?: return
         val t = byId[h.trackId] ?: return
         if (playing) {
+            // Played on here from cmus a moment ago, and it wrote over that (its next track began): it is told again to stop.
+            if (h.playing && h.from != "phone" && h.device == app.handoffs.stopping && System.currentTimeMillis() - app.handoffs.sentAt < 30_000) {
+                app.handoffs.from = h.device
+                app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true)
+            }
             // Sent from here to cmus, which plays now: the phone stops without writing over that.
             if (h.from != "phone" || !h.playing) return
             app.handoffs.quiet = true
@@ -565,14 +571,36 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     }
 
     /**
-     * Has cmus on [device] play on from this spot, with this queue. The phone plays until cmus does, then pauses
-     * and shows it playing there.
+     * Plays on [device] ("phone", "mac" or "arch") from this spot, with this queue, like Spotify Connect. A computer
+     * plays it in cmus; the device that played before (the phone, or the computer shown playing) goes on until
+     * it does, then stops.
      */
     fun playOn(device: String) {
         val c = controller ?: return
+        val r = remote
+        if (device == (r?.device ?: "phone")) return
+        if (device == "phone") { resume(c); return }
         AppLog.d("ui", "Play on $device")
-        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true, to = device)
+        // from one computer to the other: the first stops once the second plays
+        if (r != null) app.handoffs.from = r.device
+        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), position(c), r != null || playing, to = device)
+        sending = device
+        handoffNote = "Starting on ${device.replaceFirstChar(Char::uppercase)}…"
+        scope.launch {
+            delay(30_000)
+            if (sending != device) return@launch
+            sending = null
+            handoffNote = "${device.replaceFirstChar(Char::uppercase)} didn't answer. Is cmus open there?"
+            delay(10_000)
+            handoffNote = null
+        }
     }
+
+    /** The computer asked to play by [playOn], until it writes that it plays. */
+    private var sending: String? = null
+
+    /** "Starting on Mac…" while [sending], then whether it failed. */
+    var handoffNote by mutableStateOf<String?>(null)
 
     /**
      * What the other device plays while this phone does not. The paused queue here shows its track, and the
@@ -632,8 +660,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      * and once a minute while this phone plays.
      */
     fun nextHandoffCheck(last: Long): Long {
-        // sent to cmus a moment ago: pause here as soon as it plays
-        if (playing) return last + if (System.currentTimeMillis() - app.handoffs.sentAt < 30_000) 1000 else 60_000
+        // sent to cmus or taken from it a moment ago: its answer shows at once
+        if (System.currentTimeMillis() - app.handoffs.sentAt < 30_000) return last + 1000
+        if (playing) return last + 60_000
         val (i, pos) = remoteAt() ?: return last + 5_000
         val t = queueIds.getOrNull(i)?.let { app.catalog.value?.byId?.get(it) } ?: return last + 10_000
         val end = System.currentTimeMillis() + (t.duration * 1000).toLong() - pos + 2500

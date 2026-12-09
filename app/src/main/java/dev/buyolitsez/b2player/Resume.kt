@@ -37,8 +37,11 @@ class Handoffs(context: Context) {
     private val prefs = context.getSharedPreferences("handoff", Context.MODE_PRIVATE)
     private val writer = Executors.newSingleThreadExecutor()   // uploads land in the order they were made
 
-    /** When the queue was last sent to a computer to play on, so the phone looks for it playing there soon. */
+    /** When the queue was last sent to a computer or taken from one, so the phone looks for the other side's answer soon. */
     @Volatile var sentAt = 0L
+
+    /** The computer the last play here took over from: it stops once it sees that play. */
+    @Volatile var stopping: String? = null
 
     /** Set before a play: the computer this play takes over from, which stops once it sees it. */
     @Volatile var from: String? = null
@@ -54,9 +57,13 @@ class Handoffs(context: Context) {
         if (!playing && quiet) { quiet = false; return }
         val now = System.currentTimeMillis()
         prefs.edit().putLong("written", now).apply()
-        if (to != null) sentAt = now
         val from = from.takeIf { playing }
         if (playing) this.from = null
+        if (to != null || from != null) {
+            sentAt = now
+            stopping = from
+            AppLog.d("handoff", "Wrote ${queue.first()} at $positionMs, playing $playing, to $to, from $from")
+        }
         val json = JSONObject().put("version", 1).put("track", queue.first()).put("past", JSONArray(past)).put("queue", JSONArray(queue))
             .put("position_ms", positionMs).put("playing", playing).put("time", now).put("device", "phone")
         if (to != null) json.put("to", to)

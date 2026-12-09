@@ -66,8 +66,6 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         ui.trackMenu = Ui.TrackMenuRequest(t, null) { close ->
             MenuItem("Sleep timer", Icons.Default.Bedtime, close) { sleep = true }
             MenuItem("Equalizer", Icons.Default.Equalizer, close) { ui.open(Screen.EqualizerView) }
-            // cmus there plays on from this spot.
-            if (ui.playing) for (d in listOf("Mac", "Arch")) MenuItem("Play on $d", Icons.Default.Computer, close) { ui.playOn(d.lowercase()) }
         }
     }
     // Title, buttons, seek bar; [fill] pushes "Next" to the bottom in portrait.
@@ -84,8 +82,9 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         }
         // The line is always there, so the controls don't jump when a timer is set.
         // While cmus plays, a tap plays on here and stops it there.
-        val label = ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)} · Play here" } ?: sleepLabel(ui)
+        val label = ui.handoffNote ?: ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)} · Play here" } ?: sleepLabel(ui)
         Text(label ?: "", Modifier.padding(top = 2.dp).then(when {
+                ui.handoffNote != null -> Modifier
                 ui.remote != null -> Modifier.clickable { ui.resume(c) }
                 label != null -> Modifier.clickable { sleep = true }
                 else -> Modifier
@@ -147,24 +146,27 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             }
         }
         if (fill) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(12.dp))
-        // One pill opens the queue and shows what plays next.
+        // Where it plays, and one pill that opens the queue and shows what plays next.
         val next = ui.nextId?.let { cat.byId[it] }
-        Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp).height(40.dp).clip(RoundedCornerShape(20.dp)).background(white.copy(alpha = 0.10f))
-                .clickable { ui.queueOpen = true }.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
-            if (next != null) {
-                Text("Next", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
-                Text("${next.title} · ${next.artist}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE6E6E6), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else Text(
-                // Nothing after this track: say so, or that the assistant is adding more.
-                when { !ui.assistant.radio -> "End of queue"; ui.assistant.radioBusy -> "Picking the next tracks…"; else -> "The assistant continues the queue" },
-                Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted,
-            )
-            Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            DevicePicker(ui, white.copy(alpha = 0.10f))
+            Row(
+                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(20.dp)).background(white.copy(alpha = 0.10f))
+                    .clickable { ui.queueOpen = true }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
+                if (next != null) {
+                    Text("Next", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("${next.title} · ${next.artist}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFE6E6E6), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Text(
+                    // Nothing after this track: say so, or that the assistant is adding more.
+                    when { !ui.assistant.radio -> "End of queue"; ui.assistant.radioBusy -> "Picking the next tracks…"; else -> "The assistant continues the queue" },
+                    Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted,
+                )
+                Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
+            }
         }
     }
     // The cover; a tap turns it into the lyrics and back.
@@ -214,6 +216,35 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
     if (sleep) SleepTimerDialog(ui) { sleep = false }
 }
 
+/**
+ * Where it plays, as in Spotify Connect: this phone, or cmus on the Mac or Arch. Lit while a computer plays;
+ * a tap lists the devices, and the chosen one plays on from here while the one before stops once it does.
+ */
+@Composable
+private fun DevicePicker(ui: Ui, background: Color) {
+    var open by remember { mutableStateOf(false) }
+    val current = ui.remote?.device ?: "phone"
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.padding(end = 8.dp)) {
+        Box(Modifier.size(40.dp).clip(CircleShape).background(background).clickable { open = true }, Alignment.Center) {
+            Icon(if (current == "phone") Icons.Default.Devices else Icons.Default.Computer, "Devices", Modifier.size(20.dp),
+                tint = if (current == "phone") Color(0xFFE6E6E6) else accent)
+        }
+        DropdownMenu(open, { open = false }, containerColor = Gray2) {
+            Text("Play on", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium, color = Muted)
+            for ((id, name) in listOf("phone" to "This phone", "mac" to "Mac", "arch" to "Arch")) {
+                val on = id == current
+                DropdownMenuItem(
+                    { Text(name, color = if (on) accent else Color.Unspecified) },
+                    { open = false; ui.controller?.let { ui.playOn(id) } },
+                    leadingIcon = { Icon(if (id == "phone") Icons.Default.PhoneAndroid else Icons.Default.Computer, null, tint = if (on) accent else Color(0xFFC9C9C9)) },
+                    trailingIcon = if (on) ({ Icon(Icons.Default.Check, null, tint = accent) }) else null,
+                )
+            }
+        }
+    }
+}
+
 /** Rounded mini player above the tabs: a tap opens Now playing, a swipe skips. */
 @UnstableApi
 @Composable
@@ -239,8 +270,8 @@ fun MiniPlayer(ui: Ui, cat: Catalog?) {
         Cover(ui, t.album.cover, 40.dp, shape = CircleShape)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            val remote = ui.remote
-            if (remote != null) Text("Playing on ${remote.device.replaceFirstChar(Char::uppercase)}", maxLines = 1,
+            val remote = ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)}" }
+            if (ui.handoffNote != null || remote != null) Text(ui.handoffNote ?: remote!!, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             else Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
         }
