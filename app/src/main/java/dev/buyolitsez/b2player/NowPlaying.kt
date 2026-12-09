@@ -81,11 +81,12 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, white, 24.dp, Modifier.offset(x = 10.dp)) { ui.toggleLike(t) }
         }
         // The line is always there, so the controls don't jump when a timer is set.
-        // While cmus plays, a tap plays on here and stops it there.
-        val label = ui.handoffNote ?: ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)} · Play here" } ?: sleepLabel(ui)
+        // While cmus plays or was paused from here, a tap plays on here and stops it there.
+        val elsewhere = ui.active.takeIf { it != "phone" }?.replaceFirstChar(Char::uppercase)
+        val label = ui.handoffNote ?: elsewhere?.let { "${if (ui.pausedOn != null) "Paused" else "Playing"} on $it · Play here" } ?: sleepLabel(ui)
         Text(label ?: "", Modifier.padding(top = 2.dp).then(when {
                 ui.handoffNote != null -> Modifier
-                ui.remote != null -> Modifier.clickable { ui.resume(c) }
+                elsewhere != null -> Modifier.clickable { ui.playOn("phone") }
                 label != null -> Modifier.clickable { sleep = true }
                 else -> Modifier
             }),
@@ -95,7 +96,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             value = dragging ?: (pos.toFloat() / dur).coerceIn(0f, 1f),
             onValueChange = { dragging = it },
             // Keeps the thumb where it was let go instead of the old position until the next poll.
-            onValueChangeFinished = { dragging?.let { pos = (it * dur).toLong(); ui.remote = null; c.seekTo(pos) }; dragging = null },
+            onValueChangeFinished = { dragging?.let { pos = (it * dur).toLong(); ui.seek(c, pos) }; dragging = null },
             modifier = Modifier.height(20.dp),
             // Slider lays the thumb out at least 16dp tall and puts a smaller one at the top, above the line.
             thumb = { Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(12.dp).background(white, CircleShape)) } },
@@ -117,21 +118,21 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             Text(formatTime(at), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Small steps for long tracks and concerts.
-                SmallIcon(Icons.Default.Replay10, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) - 10_000).coerceAtLeast(0); ui.remote = null; c.seekTo(pos) }
+                SmallIcon(Icons.Default.Replay10, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) - 10_000).coerceAtLeast(0); ui.seek(c, pos) }
                 // Lite streaming for a slow network; lit when on.
                 val lite = ui.prefs.liteStreaming.value
                 Text("LITE", Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp)).background(if (lite) accent.copy(alpha = 0.22f) else white.copy(alpha = 0.08f))
                     .clickable { ui.toggleLite() }.padding(horizontal = 10.dp, vertical = 3.dp),
                     style = MaterialTheme.typography.labelSmall, color = if (lite) accent else Color(0xFF9A9A9A))
-                SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) + 30_000).coerceAtMost(dur); ui.remote = null; c.seekTo(pos) }
+                SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.position(c) + 30_000).coerceAtMost(dur); ui.seek(c, pos) }
             }
             Text("-" + formatTime((t.duration - at).coerceAtLeast(0.0)), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { c.shuffleModeEnabled = !ui.shuffle }
             SmallIcon(Icons.Default.SkipPrevious, white, 40.dp) { c.seekToPrevious() }
-            Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { if (ui.playing) c.pause() else ui.resume(c) }, Alignment.Center) {
-                Icon(if (ui.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(38.dp), tint = Color.Black)
+            Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { ui.togglePlay(c) }, Alignment.Center) {
+                Icon(if (ui.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(38.dp), tint = Color.Black)
             }
             SmallIcon(Icons.Default.SkipNext, white, 40.dp) { c.seekToNextMediaItem() }
             SmallIcon(
@@ -223,7 +224,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
 @Composable
 private fun DevicePicker(ui: Ui, background: Color) {
     var open by remember { mutableStateOf(false) }
-    val current = ui.remote?.device ?: "phone"
+    val current = ui.active
     val accent = MaterialTheme.colorScheme.primary
     Box(Modifier.padding(end = 8.dp)) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(background).clickable { open = true }, Alignment.Center) {
@@ -270,16 +271,16 @@ fun MiniPlayer(ui: Ui, cat: Catalog?) {
         Cover(ui, t.album.cover, 40.dp, shape = CircleShape)
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            val remote = ui.remote?.let { "Playing on ${it.device.replaceFirstChar(Char::uppercase)}" }
+            val remote = ui.active.takeIf { it != "phone" }?.let { "${if (ui.pausedOn != null) "Paused" else "Playing"} on ${it.replaceFirstChar(Char::uppercase)}" }
             if (ui.handoffNote != null || remote != null) Text(ui.handoffNote ?: remote!!, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             else Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
         }
         SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
             if (ui.liked(t)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, 22.dp) { ui.toggleLike(t) }
-        Box(Modifier.size(44.dp).clip(CircleShape).clickable { c?.let { if (ui.playing) it.pause() else ui.resume(it) } }, Alignment.Center) {
+        Box(Modifier.size(44.dp).clip(CircleShape).clickable { c?.let { ui.togglePlay(it) } }, Alignment.Center) {
             if (c != null) MiniProgress(ui, c, t)
-            Icon(if (ui.playing) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+            Icon(if (ui.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(20.dp))
         }
     }
 }
