@@ -56,7 +56,10 @@ class Handoffs(context: Context) {
     fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null, action: String? = null) {
         if (!playing && quiet) { quiet = false; return }
         val now = System.currentTimeMillis()
-        prefs.edit().putLong("written", now).apply()
+        // A pause is written only while the phone wrote last: after a computer wrote, that one is the device in use,
+        // and the phone's old queue would show as the last one played there (a pause in the background, by a call or so).
+        val pause = !playing && to == null
+        if (!pause) prefs.edit().putLong("written", now).apply()
         val from = from.takeIf { playing }
         if (playing) this.from = null
         if (to != null || from != null) {
@@ -71,6 +74,11 @@ class Handoffs(context: Context) {
         if (from != null) json.put("from", from)
         writer.execute {
             runCatching {
+                if (pause) {
+                    val device = b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()).optString("device") }
+                    if (device != null && device != "phone") return@runCatching AppLog.d("handoff", "Pause not written: $device wrote last")
+                    prefs.edit().putLong("written", now).apply()
+                }
                 val id = b2.upload(KEY, json.toString(1).toByteArray(), "application/json")
                 val old = prefs.getString("file", null)
                 prefs.edit().putString("file", id).apply()
