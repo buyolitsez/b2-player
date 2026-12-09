@@ -10,7 +10,8 @@ they are appended to the diary as new lines and then read back like the others.
   tools/sync-ratings.py          # show what would change
   tools/sync-ratings.py --apply  # append to the diary and upload state/ratings.json
 
-Diary lines that match no album go to ~/.cache/b2-player/ratings-unmatched.txt.
+Diary lines that match no album go to ~/.cache/b2-player/ratings-unmatched.txt, the matched ones (artist, title,
+album id) to ratings-matches.json.
 An album can be named by hand in ~/.config/b2-player/rating-aliases.tsv:
 "artist<TAB>title<TAB>album id" with the artist and title as in the diary.
 """
@@ -136,13 +137,17 @@ def match(artist, title):
 
 
 def read_diary():
-    ratings, unmatched = {}, []
+    ratings, unmatched, matches = {}, [], []
     for artist, title, rating, line in diary_rows():
         ids = match(artist, title)
         if not ids:
             unmatched.append(line)
         for aid in ids:
             ratings[aid] = number(rating)
+            matches.append([artist, title, aid])
+    # contrib/cmus-b2-tag in the cmus fork aliases these lines to an album's new id when retagging changes it
+    with open(os.path.join(out_dir, "ratings-matches.json"), "w", encoding="utf-8") as f:
+        json.dump(matches, f, ensure_ascii=False)
     return ratings, unmatched
 
 
