@@ -122,7 +122,8 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
 
 - Playlists, `.m3u` import (e.g. from Musicolet): tracks are matched by file name and folder, then by `#EXTINF` "artist - title".
 - A play counts after half the track or 4 minutes (tracks shorter than 30 s don't count); the same rule applies
-  to history and Last.fm scrobbling; likes and unlikes go to Last.fm as love/unlove. The Last.fm API key and
+  to history and Last.fm scrobbling. Likes are not sent to Last.fm: since December 2026 track.love needs
+  Last.fm Pro. The Last.fm API key and
   login are entered in Settings → Accounts, the password is not stored.
 
 - Assistant (the ✦ button in the top bar): a chat with Claude, by text or voice. The Claude API key is entered in
