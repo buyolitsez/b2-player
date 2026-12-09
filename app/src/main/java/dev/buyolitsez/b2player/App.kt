@@ -210,9 +210,6 @@ class App : Application() {
         followLikes(changed, liked)
         likesChanged.value++
         scope.launch(Dispatchers.IO) { runCatching { syncLikes() }.onFailure { AppLog.w("sync", "Likes sync failed", it) } }
-        if (lastFm.connected) scope.launch(Dispatchers.IO) {
-            changed.forEach { t -> runCatching { lastFm.love(t, liked) }.onFailure { AppLog.w("lastfm", "Love failed: ${t.title}", it) } }
-        }
     }
 
     /** Downloads newly liked tracks or deletes unliked ones, as set in Settings. */
