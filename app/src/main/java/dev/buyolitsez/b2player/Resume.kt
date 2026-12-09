@@ -12,8 +12,8 @@ import java.util.concurrent.Executors
  * the current one and the ones after it, and the position. "queue" starts at the current track, as before "past" was added.
  */
 /**
- * [to]: the device asked to play it now, "phone" from cmus or "mac" / "arch" from here. [from]: the device it played on
- * before, which stops now that this one plays.
+ * [to]: the device asked to play it now, "phone" from cmus or "mac" / "arch" from here; with "action": "pause" in the
+ * file, to pause instead. [from]: the device it played on before, which stops now that this one plays.
  */
 data class Handoff(val past: List<String>, val queue: List<String>, val positionMs: Long, val playing: Boolean, val time: Long, val device: String,
                    val to: String = "", val from: String = "") {
@@ -53,7 +53,7 @@ class Handoffs(context: Context) {
      * On play, pause and track change, and [to] a computer that is to play on from here while the phone still plays.
      * Only the newest version of the file is kept in the bucket.
      */
-    fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null) {
+    fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null, action: String? = null) {
         if (!playing && quiet) { quiet = false; return }
         val now = System.currentTimeMillis()
         prefs.edit().putLong("written", now).apply()
@@ -62,11 +62,12 @@ class Handoffs(context: Context) {
         if (to != null || from != null) {
             sentAt = now
             stopping = from
-            AppLog.d("handoff", "Wrote ${queue.first()} at $positionMs, playing $playing, to $to, from $from")
+            AppLog.d("handoff", "Wrote ${queue.first()} at $positionMs, playing $playing, to $to, from $from${action?.let { ", $it" }.orEmpty()}")
         }
         val json = JSONObject().put("version", 1).put("track", queue.first()).put("past", JSONArray(past)).put("queue", JSONArray(queue))
             .put("position_ms", positionMs).put("playing", playing).put("time", now).put("device", "phone")
         if (to != null) json.put("to", to)
+        if (action != null) json.put("action", action)
         if (from != null) json.put("from", from)
         writer.execute {
             runCatching {

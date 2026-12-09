@@ -179,8 +179,12 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
         if (queueChanged) queueIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
         playing = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
+        if (playing) pausedOn = null
         // Played here some other way than [resume] (the notification, say), or moved off the other device's track.
         if (playing && queueIds == takenIds) remoteAt()?.let { (i, pos) -> p.seekTo(i, pos) }
+        // A skip here while a computer plays: it plays that track there.
+        val r = remote
+        if (!playing && r != null && queueIds == takenIds && currentIndex != remoteIndex) send(r.device, p, p.currentPosition)
         if (playing || queueIds == takenIds && currentIndex != remoteIndex) remote = null
         shuffle = p.shuffleModeEnabled
         repeat = p.repeatMode
@@ -529,6 +533,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      */
     fun takeOver(h: Handoff) {
         if (h.device == sending) { sending = null; handoffNote = null }
+        if (h.playing) pausedOn = null
         val c = controller ?: return
         val byId = app.catalog.value?.byId ?: return
         val t = byId[h.trackId] ?: return
@@ -578,14 +583,53 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     fun playOn(device: String) {
         val c = controller ?: return
         val r = remote
-        if (device == (r?.device ?: "phone")) return
-        if (device == "phone") { resume(c); return }
+        if (device == active) return
+        if (device == "phone") { pausedOn = null; sending = null; handoffNote = null; resume(c); return }
         AppLog.d("ui", "Play on $device")
         // from one computer to the other: the first stops once the second plays
         if (r != null) app.handoffs.from = r.device
         app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), position(c), r != null || playing, to = device)
+        await(device, "Starting on ${device.replaceFirstChar(Char::uppercase)}…")
+    }
+
+    /**
+     * Play and pause as in Spotify Connect: while a computer plays, or was paused from here, they act there;
+     * else on this phone.
+     */
+    fun togglePlay(c: Player) {
+        val on = remote?.device ?: sending
+        val paused = pausedOn
+        when {
+            playing -> c.pause()
+            on != null -> send(on, c, position(c), "pause")
+            paused != null -> send(paused, c, c.currentPosition)
+            else -> resume(c)
+        }
+    }
+
+    /** A seek while a computer plays goes there too. */
+    fun seek(c: Player, positionMs: Long) {
+        c.seekTo(positionMs)
+        remote?.let { send(it.device, c, positionMs) }
+    }
+
+    /**
+     * Has cmus on [device] play this queue from this track and position, or pause. Written as not playing,
+     * so cmus starts at that very spot.
+     */
+    private fun send(device: String, c: Player, positionMs: Long, action: String? = null) {
+        AppLog.d("ui", "${action ?: "Play"} on $device")
+        remote = null
+        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), positionMs, false, to = device, action = action)
+        if (action == "pause") { pausedOn = device; sending = null; handoffNote = null; return }
+        await(device, null)
+    }
+
+    /** Shows [note] until [device] writes that it plays, and says so if it doesn't in 30 s. */
+    private fun await(device: String, note: String?) {
+        pausedOn = null
         sending = device
-        handoffNote = "Starting on ${device.replaceFirstChar(Char::uppercase)}…"
+        handoffNote = note
         scope.launch {
             delay(30_000)
             if (sending != device) return@launch
@@ -596,8 +640,19 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
     }
 
-    /** The computer asked to play by [playOn], until it writes that it plays. */
-    private var sending: String? = null
+    /** The computer asked to play, until it writes that it plays. */
+    var sending by mutableStateOf<String?>(null)
+        private set
+
+    /** The computer paused from here: Play goes on there, as Spotify keeps the device it played on. */
+    var pausedOn by mutableStateOf<String?>(null)
+        private set
+
+    /** Music plays here or on the computer Play and Pause act on: the button shows Pause. */
+    val soundOn get() = playing || remote != null || sending != null
+
+    /** Where Play, Pause, the skips and seeks act: a computer that plays, is about to or was paused from here, else "phone". */
+    val active get() = remote?.device ?: sending ?: pausedOn ?: "phone"
 
     /** "Starting on Mac…" while [sending], then whether it failed. */
     var handoffNote by mutableStateOf<String?>(null)
