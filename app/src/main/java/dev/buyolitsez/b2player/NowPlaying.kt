@@ -98,7 +98,8 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             // Keeps the thumb where it was let go instead of the old position until the next poll.
             onValueChangeFinished = { dragging?.let { pos = (it * dur).toLong(); ui.remote = null; c.seekTo(pos) }; dragging = null },
             modifier = Modifier.height(20.dp),
-            thumb = { Box(Modifier.size(12.dp).background(white, CircleShape)) },
+            // Slider lays the thumb out at least 16dp tall and puts a smaller one at the top, above the line.
+            thumb = { Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(12.dp).background(white, CircleShape)) } },
             track = { st ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     SliderDefaults.Track(
