@@ -101,7 +101,8 @@ private fun readAlbum(r: android.util.JsonReader): Album {
     return album
 }
 
-data class SavedQueue(val name: String, val ids: List<String>, val index: Int, val positionMs: Long)
+/** [name] says where the queue came from (an album, a playlist, a search); [time] is when it was saved, 0 for older ones. */
+data class SavedQueue(val name: String, val ids: List<String>, val index: Int, val positionMs: Long, val time: Long = 0)
 
 /** Likes (synced to state/likes.json in the bucket), offline files, cache state and saved queues. */
 @UnstableApi
@@ -337,11 +338,11 @@ class Library(private val context: Context, private val cache: Cache, private va
     // ---------- queues ----------
 
     private fun queueJson(q: SavedQueue) =
-        JSONObject().put("name", q.name).put("ids", JSONArray(q.ids)).put("index", q.index).put("pos", q.positionMs)
+        JSONObject().put("name", q.name).put("ids", JSONArray(q.ids)).put("index", q.index).put("pos", q.positionMs).put("time", q.time)
 
     private fun queueFrom(o: JSONObject): SavedQueue {
         val ids = o.getJSONArray("ids")
-        return SavedQueue(o.optString("name"), (0 until ids.length()).map { ids.getString(it) }, o.getInt("index"), o.getLong("pos"))
+        return SavedQueue(o.optString("name"), (0 until ids.length()).map { ids.getString(it) }, o.getInt("index"), o.getLong("pos"), o.optLong("time"))
     }
 
     /** Queues saved with "Save queue for later". */
@@ -370,6 +371,11 @@ class Library(private val context: Context, private val cache: Cache, private va
         get() = source ?: sourcePrefs.getString("ids", null).orEmpty().split('\n').filter { it.isNotEmpty() }.also { source = it }
         set(ids) { if (ids != source) { source = ids; sourcePrefs.edit().putString("ids", ids.joinToString("\n")).apply() } }
     private val sourcePrefs = context.getSharedPreferences("queueSource", Context.MODE_PRIVATE)
+
+    /** Where the queue came from, e.g. the album or playlist it was started from: the name it gets when saved. */
+    var queueName: String
+        get() = sourcePrefs.getString("name", "").orEmpty()
+        set(name) = sourcePrefs.edit().putString("name", name).apply()
     private var source: List<String>? = null
 
     // ---------- media items ----------

@@ -291,7 +291,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     private fun snapshot(): SavedQueue? {
         val c = controller ?: return null
         if (c.mediaItemCount == 0) return null
-        return SavedQueue("", queueIds, c.currentMediaItemIndex, c.currentPosition)
+        return SavedQueue(library.queueName.ifEmpty { queueName(queueIds.mapNotNull { app.catalog.value?.byId?.get(it) }) },
+            queueIds, c.currentMediaItemIndex, c.currentPosition, System.currentTimeMillis())
     }
 
     private fun restore(q: SavedQueue, play: Boolean, shuffle: Boolean? = null) = scope.launch {
@@ -301,6 +302,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         if (items.isEmpty() || controller !== c) return@launch
         assistant.stopRadio()
         library.queueSource = q.ids
+        library.queueName = q.name
         if (shuffle != null) c.shuffleModeEnabled = shuffle
         c.setMediaItems(items, q.index.coerceIn(0, items.size - 1), q.positionMs)
         c.playWhenReady = play
@@ -321,9 +323,10 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     /**
      * Replaces the queue; the old one can be brought back from the snackbar. [index] is the tapped
-     * track; without it the queue starts at the top. A new queue drops the queue filter.
+     * track; without it the queue starts at the top. A new queue drops the queue filter. [name] names the queue
+     * in the saved queues: the album, playlist or search it was started from.
      */
-    fun play(tracks: List<Track>, index: Int = -1, shuffled: Boolean = false, positionMs: Long = 0) = scope.launch {
+    fun play(tracks: List<Track>, index: Int = -1, shuffled: Boolean = false, positionMs: Long = 0, name: String = queueName(tracks)) = scope.launch {
         val c = controller ?: return@launch
         if (tracks.isEmpty()) return@launch
         filterJob?.cancel()
@@ -341,6 +344,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         AppLog.d("ui", "Queue items in ${SystemClock.elapsedRealtime() - t0} ms")
         if (controller !== c) return@launch
         library.queueSource = tracks.map { it.id }
+        library.queueName = name
         // Shuffle starts on a downloaded track when there is one: it sounds at once, also on a bad network.
         val first = if (!shuffled) start
             else items.indices.filter { items[it].localConfiguration?.uri?.scheme == "file" }.randomOrNull() ?: tracks.indices.random()
@@ -511,16 +515,14 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     fun putQueueAside() {
         val q = snapshot() ?: return
-        val first = app.catalog.value?.byId?.get(q.ids[q.index.coerceIn(0, q.ids.size - 1)])
-        val name = first?.let { "${it.album.artist} — ${it.album.title}" } ?: "Queue"
-        library.savedQueues = listOf(q.copy(name = name)) + library.savedQueues.take(9)
+        library.savedQueues = listOf(q) + library.savedQueues.take(9)
         version++
     }
 
     fun resumeSaved(i: Int) {
         val list = library.savedQueues.toMutableList()
         val q = list.removeAt(i)
-        snapshot()?.let { cur -> list.add(0, cur.copy(name = "Previous queue")) }
+        snapshot()?.let { list.add(0, it) }
         library.savedQueues = list.take(10)
         version++
         restore(q, play = true)
@@ -568,11 +570,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
         val taken = takenIds
         takenIds = ids
-        if (queueIds != taken) snapshot()?.let { cur -> library.savedQueues = (listOf(cur.copy(name = "Previous queue")) + library.savedQueues).take(10); version++ }
+        if (queueIds != taken) snapshot()?.let { cur -> library.savedQueues = (listOf(cur) + library.savedQueues).take(10); version++ }
         filterJob?.cancel()
         prefs.queueFilter.set(LikeFilter.All.name)
         // The queue comes in the order it played there, so shuffle would only scramble it.
-        restore(SavedQueue("", ids, index, pos), play = play, shuffle = false)
+        restore(SavedQueue("From ${h.device.replaceFirstChar(Char::uppercase)}", ids, index, pos), play = play, shuffle = false)
     }
 
     /**
@@ -726,6 +728,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     /** The queue of the last take-over, so cmus moving through albums does not fill the saved queues. */
     private var takenIds: List<String>? = null
+
+    fun renameSaved(i: Int, name: String) {
+        library.savedQueues = library.savedQueues.toMutableList().apply { this[i] = this[i].copy(name = name) }
+        version++
+    }
 
     fun deleteSaved(i: Int) {
         library.savedQueues = library.savedQueues.toMutableList().apply { removeAt(i) }
@@ -926,4 +933,12 @@ fun formatSize(bytes: Long): String = when {
     bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toDouble())
     bytes >= 1L shl 20 -> "%d MB".format(bytes shr 20)
     else -> "%d KB".format(bytes shr 10)
+}
+
+/** A name for a queue started without one, such as a selection: its album or artist when it has one. */
+fun queueName(tracks: List<Track>): String = when {
+    tracks.isEmpty() -> "Queue"
+    tracks.all { it.album == tracks[0].album } -> tracks[0].album.title
+    tracks.all { it.album.artist == tracks[0].album.artist } -> tracks[0].album.artist
+    else -> if (tracks.size == 1) "1 track" else "${tracks.size} tracks"
 }

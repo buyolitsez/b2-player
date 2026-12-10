@@ -40,6 +40,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import sh.calvin.reorderable.rememberScroller
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** Now playing, over the tabs. */
 @UnstableApi
@@ -327,6 +332,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     val saved = remember(ui.version) { ui.library.savedQueues }
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
     var showSaved by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Int?>(null) }
     var searchTaps by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var q by rememberSaveable { mutableStateOf("") }
@@ -376,9 +382,13 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                     item { SectionTitle("Saved queues") }
                     if (saved.isEmpty()) item { Text("No saved queues", Modifier.padding(horizontal = 20.dp), color = Muted) }
                     itemsIndexed(saved) { i, s ->
-                        ListRow(null, s.name, "${s.index + 1} / ${s.ids.size}", trailing = { SmallIcon(Icons.Default.Close) { ui.deleteSaved(i) } }) {
-                            showSaved = false; ui.resumeSaved(i)
-                        }
+                        val info = listOfNotNull(s.time.takeIf { it > 0 }?.let { savedAt(it) }, "${s.index + 1} / ${s.ids.size}").joinToString(" · ")
+                        ListRow(null, s.name, info, trailing = {
+                            Row {
+                                SmallIcon(Icons.Default.Edit) { renaming = i }
+                                SmallIcon(Icons.Default.Close) { ui.deleteSaved(i) }
+                            }
+                        }) { showSaved = false; ui.resumeSaved(i) }
                     }
                 }
                 if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
@@ -410,6 +420,19 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
             }
         }
     }
+    renaming?.let { i -> saved.getOrNull(i)?.let { s -> NameDialog("Rename queue", s.name, { renaming = null }) { ui.renameSaved(i, it.trim()) } } }
+}
+
+/** When a queue was saved: "Today 18:40", "Yesterday 09:15", "Mon 8 Dec 21:03". */
+private fun savedAt(ms: Long): String {
+    val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    val today = LocalDate.now()
+    val day = when (t.toLocalDate()) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> t.format(DateTimeFormatter.ofPattern(if (t.year == today.year) "EEE d MMM" else "d MMM yyyy", Locale.ENGLISH))
+    }
+    return "$day ${t.format(DateTimeFormatter.ofPattern("HH:mm"))}"
 }
 
 /** Below the last track of the queue: "Continue with assistant", then what it is doing and a button to stop it. */
