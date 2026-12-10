@@ -95,7 +95,7 @@ class Assistant(private val ui: Ui) {
         override val playing get() = ui.playing
         override val queueIds get() = ui.queueIds
         override val currentIndex get() = ui.currentIndex
-        override fun play(tracks: List<Track>, shuffled: Boolean) { ui.play(tracks, shuffled = shuffled) }
+        override fun play(tracks: List<Track>, shuffled: Boolean) { ui.play(tracks, shuffled = shuffled, name = "Assistant") }
         override fun playNext(tracks: List<Track>) { ui.playNext(tracks) }
         override fun addToEnd(tracks: List<Track>) { ui.addToEnd(tracks) }
         override fun restoreQueue() = ui.restoreReplaced()

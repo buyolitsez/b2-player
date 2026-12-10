@@ -445,9 +445,9 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                             LibrarySection.Tracks -> sortTracks(ui, c.tracks)
                                             else -> c.tracks
                                         }
-                                        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) { ui.play(shown(), shuffled = true) }
+                                        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) { ui.play(shown(), shuffled = true, name = "All ${ui.section.name.lowercase()}") }
                                         Box(
-                                            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(shown()) },
+                                            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(shown(), name = "All ${ui.section.name.lowercase()}") },
                                             Alignment.Center,
                                         ) { Icon(Icons.Default.PlayArrow, "Play all", Modifier.size(24.dp), tint = UiColor.Black) }
                                     }

@@ -229,7 +229,7 @@ fun TracksTab(ui: Ui, cat: Catalog) {
                     if (sort != TrackSort.Artist) PeriodButton(ui)
                 }
             }
-            itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(tracks, i) }) }
+            itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(tracks, i, name = "Tracks") }) }
         }
         FastScroller(tracks.size, { state.firstVisibleItemIndex }, { state.scrollToItem(it) }, { i ->
             when (sort) {
@@ -284,7 +284,7 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
         if (byTracks.value) {
             LazyColumn(contentPadding = listPadding()) {
                 item { Box(Modifier.padding(horizontal = 20.dp)) { header() } }
-                itemsIndexed(shownTracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shownTracks, i) }) }
+                itemsIndexed(shownTracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shownTracks, i, name = name) }) }
             }
         } else {
             val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
@@ -336,7 +336,7 @@ fun FolderScreen(ui: Ui, cat: Catalog, path: String) {
             items(subs, key = { "f" + it.path }) { s ->
                 ListRow(Icons.Default.Folder, s.name, "${s.allTracks.size} tracks") { ui.open(Screen.FolderView(s.path)) }
             }
-            itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i) }) }
+            itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i, name = f.name) }) }
         }
     }
 }
@@ -382,7 +382,7 @@ fun SearchTab(ui: Ui, cat: Catalog) {
             item { more(albums.size - 30, "albums") }
             if (tracks.isNotEmpty()) item { SectionTitle("Tracks") }
             itemsIndexed(tracks, key = { _, t -> "t" + t.id }) { i, t ->
-                TrackRow(ui, t, showCover = true, onClick = { focusManager.clearFocus(); ui.play(tracks, i) })
+                TrackRow(ui, t, showCover = true, onClick = { focusManager.clearFocus(); ui.play(tracks, i, name = "Search “$q”") })
             }
             item { more(allTracks.size - tracks.size, "tracks") }
             if (q.length >= 2) item {
@@ -454,9 +454,9 @@ fun PlayButtons(
         }
         if (count) Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         Spacer(Modifier.weight(1f))
-        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp) { ui.play(tracks, shuffled = true) }
+        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp) { ui.play(tracks, shuffled = true, name = title) }
         Box(
-            Modifier.padding(start = 4.dp).size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(tracks) },
+            Modifier.padding(start = 4.dp).size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(tracks, name = title) },
             Alignment.Center,
         ) { Icon(Icons.Default.PlayArrow, "Play", Modifier.size(30.dp), tint = Color.Black) }
     }
@@ -491,7 +491,7 @@ fun AlbumScreen(ui: Ui, a: Album) {
                 }) }
             }
         }
-        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i) }) }
+        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i, name = a.title) }) }
     }
 }
 
@@ -624,7 +624,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                 val t = tracks[i]
                 ReorderableItem(reorder, key = keys[i], enabled = drag) {
                     TrackRow(
-                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos) },
+                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name) },
                         // Long press on the row selects it, so only the handle drags.
                         dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
                         onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
@@ -681,7 +681,7 @@ fun LikedScreen(ui: Ui, cat: Catalog) {
                     PlayButtons(ui, "liked", "Liked", liked, order = order)
                 }
             }
-            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i) }) }
+            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked") }) }
         }
     }
 }
@@ -747,7 +747,7 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
         }
         if (topTracks.isNotEmpty()) item { SectionTitle("Top tracks") }
         itemsIndexed(topTracks, key = { _, p -> "t" + p.first.id }) { i, (t, n) ->
-            TrackRow(ui, t, showCover = true, onClick = { ui.play(topTracks.map { it.first }, i) }, subtitle = "${plays(n)} · ${t.artist}")
+            TrackRow(ui, t, showCover = true, onClick = { ui.play(topTracks.map { it.first }, i, name = "Top tracks") }, subtitle = "${plays(n)} · ${t.artist}")
         }
         if (unrated.isNotEmpty()) item { SectionTitle("Listened, not rated") }
         items(unrated, key = { "u" + it.id }) { a ->
@@ -767,7 +767,7 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
             // A tap plays on from that track in the order it was listened to then.
             val inOrder = entries.asReversed().map { it.second }
             itemsIndexed(entries, key = { _, (time, t) -> "h$time${t.id}" }) { i, (time, t) ->
-                TrackRow(ui, t, showCover = true, onClick = { ui.play(inOrder, entries.size - 1 - i) }, subtitle = "${clock.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))} · ${t.artist}")
+                TrackRow(ui, t, showCover = true, onClick = { ui.play(inOrder, entries.size - 1 - i, name = "History, ${dayLabel(day)}") }, subtitle = "${clock.format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))} · ${t.artist}")
             }
         }
     }
