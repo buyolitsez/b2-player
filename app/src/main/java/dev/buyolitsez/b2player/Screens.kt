@@ -30,7 +30,11 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -570,11 +574,14 @@ fun PlaylistsTab(ui: Ui, cat: Catalog) {
 
 @Composable
 fun NameDialog(title: String, initial: String, dismiss: () -> Unit, done: (String) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
+    // The old name is selected and the keyboard opens at once, so typing replaces it.
+    var name by remember { mutableStateOf(TextFieldValue(initial, TextRange(0, initial.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(
         dismiss, containerColor = Gray2, title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, placeholder = { Text("Name") }) },
-        confirmButton = { TextButton({ done(name); dismiss() }, enabled = name.isNotBlank()) { Text("OK") } },
+        text = { OutlinedTextField(name, { name = it }, Modifier.focusRequester(focus), singleLine = true, placeholder = { Text("Name") }) },
+        confirmButton = { TextButton({ done(name.text); dismiss() }, enabled = name.text.isNotBlank()) { Text("OK") } },
         dismissButton = { TextButton(dismiss) { Text("Cancel") } },
     )
 }
