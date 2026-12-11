@@ -1,5 +1,6 @@
 package dev.buyolitsez.b2player
 
+import android.content.Intent
 import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -130,12 +131,30 @@ class AddAlbums(private val ui: Ui) {
         downloads = now
     }
 
+    /** The request that could not reach the computer, to run again once Tailscale is on. */
+    var unreachable by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    /** Connects Tailscale (its app opens if it can't connect by itself), then tries the request again. */
+    fun turnOnTailscale() {
+        val ctx = ui.context
+        val connect = Intent("com.tailscale.ipn.CONNECT_VPN").setPackage(TAILSCALE)
+        val launched = runCatching { ctx.startActivity(connect) }.isSuccess ||  // Tailscale's automation action
+            ctx.packageManager.getLaunchIntentForPackage(TAILSCALE)?.let { runCatching { ctx.startActivity(it) }.isSuccess } == true
+        if (!launched) return ui.toast("Tailscale isn't installed")
+        val retry = unreachable ?: return
+        ui.scope.launch { delay(4000); retry() }
+    }
+
     private fun run(what: String, block: suspend () -> Unit) {
         if (busy != null) return
-        busy = what; error = null
+        busy = what; error = null; unreachable = null
         ui.scope.launch {
             try { block() }
-            catch (e: IOException) { error = "Can't reach the computer at ${ui.prefs.soulseekServer.value}: ${e.message}. Is Tailscale on?" }
+            catch (e: IOException) {
+                error = "Can't reach the computer at ${ui.prefs.soulseekServer.value}: ${e.message}. Is Tailscale on?"
+                unreachable = { run(what, block) }
+            }
             catch (e: Exception) { error = e.message ?: e.toString(); AppLog.w("add-albums", "Request failed", e) }
             finally { busy = null }
         }
@@ -162,7 +181,10 @@ class AddAlbums(private val ui: Ui) {
 
     private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
 
-    companion object { private val COVER_EXT = setOf("jpg", "jpeg", "png") }
+    companion object {
+        private val COVER_EXT = setOf("jpg", "jpeg", "png")
+        private const val TAILSCALE = "com.tailscale.ipn"
+    }
 }
 
 /** Search Soulseek or open a .torrent; [query] searches at once. */
@@ -196,7 +218,10 @@ fun AddAlbumsScreen(ui: Ui, query: String) {
         }
         s.error?.let {
             Text(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            if (s.results == null && s.torrent == null && s.query.isNotEmpty()) Box(Modifier.padding(horizontal = 20.dp)) { Pill("Try again", Icons.Default.Refresh) { s.search(s.query) } }
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                if (s.unreachable != null) Pill("Turn on Tailscale", Icons.Default.VpnKey, active = true) { s.turnOnTailscale() }
+                else if (s.results == null && s.torrent == null && s.query.isNotEmpty()) Pill("Try again", Icons.Default.Refresh) { s.search(s.query) }
+            }
         }
         LazyColumn(contentPadding = listPadding()) {
             if (s.downloads.isNotEmpty()) {
