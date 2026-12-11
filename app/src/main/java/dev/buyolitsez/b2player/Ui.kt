@@ -27,10 +27,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.EOFException
 import java.io.File
 import java.io.InterruptedIOException
 import java.net.SocketException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 enum class Tab(val title: String) { Library("Library"), Playlists("Playlists"), Search("Search") }
 
@@ -924,8 +926,10 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     }
 }
 
-/** No connection or DNS, as opposed to an error from B2 itself. */
-fun isNetworkError(e: Throwable) = e is UnknownHostException || e is SocketException || e is InterruptedIOException
+/** No connection, DNS or a dropped connection ("unexpected end of stream"), as opposed to an error from B2 itself. */
+fun isNetworkError(e: Throwable) = generateSequence(e) { it.cause }.any {
+    it is UnknownHostException || it is SocketException || it is InterruptedIOException || it is EOFException || it is SSLException
+}
 
 /** Play, preparing first: a queue restored at start is left unprepared until it is played. */
 fun Player.resume() { if (playbackState == Player.STATE_IDLE) prepare(); play() }
