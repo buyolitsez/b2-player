@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -51,6 +52,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.IntentCompat
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -149,6 +151,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(OPEN_NOW_PLAYING, false)) ui.nowOpen = true
         if (intent.getBooleanExtra(Updates.INSTALL, false)) app.updates.install()
+        if (savedInstanceState == null) openTorrent(intent)
         // An update downloaded in the background offers to install while the app is open; the notification offers it too.
         lifecycleScope.launch {
             snapshotFlow { app.updates.ready }.collectLatest {
@@ -175,6 +178,19 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(OPEN_NOW_PLAYING, false)) ui.nowOpen = true
         if (intent.getBooleanExtra(Updates.INSTALL, false)) (application as App).updates.install()
+        openTorrent(intent)
+    }
+
+    /** A .torrent opened or shared to the app goes to the computer, on the Add albums screen. */
+    private fun openTorrent(intent: Intent) {
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        } ?: return
+        ui.addAlbums.openTorrent(uri)
+        if (ui.stack(Tab.Search).lastOrNull() !is Screen.AddAlbumsView) ui.open(Screen.AddAlbumsView(), Tab.Search)
+        else { ui.nowOpen = false; ui.tab = Tab.Search }
     }
 
     companion object { const val OPEN_NOW_PLAYING = "openNowPlaying" }
@@ -293,7 +309,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                     title = {
                         val title = when (screen) {
                             // These screens show their name in a large header of their own.
-                            is Screen.AlbumView, is Screen.PlaylistView, Screen.LikedView, Screen.Settings, Screen.Accounts, is Screen.SoulseekView -> ""
+                            is Screen.AlbumView, is Screen.PlaylistView, Screen.LikedView, Screen.Settings, Screen.Accounts, is Screen.AddAlbumsView -> ""
                             is Screen.ArtistView -> screen.name
                             is Screen.GenreView -> screen.name.ifEmpty { NO_GENRE }
                             is Screen.FolderView -> screen.path.substringAfterLast('/')
@@ -407,6 +423,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                         when {
                             screen == Screen.Settings -> SettingsScreen(ui, full)
                             screen == Screen.Accounts -> AccountsScreen(ui)
+                            screen is Screen.AddAlbumsView -> AddAlbumsScreen(ui, screen.query)
                             c == null || full == null -> Placeholder(when {
                                 ui.status == Ui.UPDATING || ui.library.catalogFile.exists() -> "Loading the library…"
                                 ui.offline -> "No connection. The library loads when it is back"
@@ -414,7 +431,6 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             })
                             screen == Screen.Downloads -> DownloadsScreen(ui, full)
                             screen == Screen.Assistant -> AssistantScreen(ui)
-                            screen is Screen.SoulseekView -> SoulseekScreen(ui, screen.query)
                             screen == Screen.EqualizerView -> EqualizerScreen(ui)
                             // the album as in the current catalog, so tracks deleted from it leave the screen
                             screen is Screen.AlbumView -> AlbumScreen(ui, c.albums.find { it.id == screen.album.id } ?: screen.album)

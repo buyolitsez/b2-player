@@ -141,7 +141,7 @@ fun Pill(text: String, icon: ImageVector? = null, active: Boolean = false, progr
  * does not close it again, with the previous text selected. The cross clears the text, and with [onClose] also closes the field.
  */
 @Composable
-fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String, focus: Int = 0, onClose: (() -> Unit)? = null) {
+fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String, focus: Int = 0, onClose: (() -> Unit)? = null, onSearch: () -> Unit = {}) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
@@ -167,7 +167,7 @@ fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String, fo
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
         ),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus(); onSearch() }),
     )
 }
 

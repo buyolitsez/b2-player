@@ -391,7 +391,12 @@ fun SearchTab(ui: Ui, cat: Catalog) {
             item { more(allTracks.size - tracks.size, "tracks") }
             if (q.length >= 2) item {
                 ListRow(Icons.Default.TravelExplore, "Search Soulseek for “$q”", "Download albums through the computer") {
-                    focusManager.clearFocus(); ui.open(Screen.SoulseekView(q))
+                    focusManager.clearFocus(); ui.open(Screen.AddAlbumsView(q))
+                }
+            }
+            if (q.isEmpty()) item {
+                ListRow(Icons.Default.Download, "Add albums", "Search Soulseek or open a .torrent, downloaded on the computer") {
+                    focusManager.clearFocus(); ui.open(Screen.AddAlbumsView())
                 }
             }
         }
