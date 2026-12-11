@@ -115,7 +115,7 @@ class AddAlbums(private val ui: Ui) {
         plan = null
         run("Starting the download…") {
             call("start", JSONObject().put("plan", p.id))
-            picked.clear()
+            picked.clear(); torrent = null  // the torrent is downloading now; search results stay to pick more
             ui.toast("Downloading on the computer. The albums show up in the library once added")
             refreshDownloads()
         }
