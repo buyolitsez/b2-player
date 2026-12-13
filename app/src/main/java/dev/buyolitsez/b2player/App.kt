@@ -228,10 +228,15 @@ class App : Application() {
         }
     }
 
+    private fun publishedCatalogSha(): String? = b2.open("catalog.json.gz", "HEAD").getHeaderField("x-bz-content-sha1")
+
+    /** Whether the computer has published another catalog since this one was loaded (an album added there). */
+    fun catalogChanged() = publishedCatalogSha().let { it != null && it != library.catalogSha }
+
     /** Loads the bucket's catalog, unless a HEAD request shows the saved one is the same: most launches skip the download. */
     suspend fun refreshCatalog() {
         val started = System.currentTimeMillis()
-        val sha = withContext(Dispatchers.IO) { b2.open("catalog.json.gz", "HEAD").getHeaderField("x-bz-content-sha1") }
+        val sha = withContext(Dispatchers.IO) { publishedCatalogSha() }
         if (sha != null && sha == library.catalogSha && library.catalogFile.exists()) {
             cachedCatalogLoad.join()
             AppLog.i("catalog", "Unchanged, checked in ${System.currentTimeMillis() - started} ms")
