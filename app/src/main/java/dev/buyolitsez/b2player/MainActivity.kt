@@ -107,7 +107,8 @@ class MainActivity : ComponentActivity() {
         }
         ui.refreshCatalog()
         // Likes and ratings made in cmus show up on return to the app and every minute while it is on screen.
-        // Renames on the computer come first, and a library changed by them is loaded again, as is one that failed for the network.
+        // Renames on the computer come first, and a library changed by them is loaded again, as is one that failed for the network
+        // and one the computer published since (albums added there).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
@@ -115,7 +116,7 @@ class MainActivity : ComponentActivity() {
                         val renamed = runCatching { app.applyRenames() }.getOrDefault(false)
                         val unknown = runCatching { app.syncLikes() }.getOrDefault(false)
                         runCatching { app.syncRatings() }
-                        renamed || unknown
+                        renamed || unknown || runCatching { app.catalogChanged() }.getOrDefault(false)
                     }
                     if ((stale || ui.offline) && ui.status != Ui.UPDATING) ui.refreshCatalog()
                     delay(60_000)
