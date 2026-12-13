@@ -12,7 +12,6 @@ import androidx.media3.decoder.DecoderException
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.decoder.SimpleDecoder
 import androidx.media3.decoder.SimpleDecoderOutputBuffer
-import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DecoderAudioRenderer
@@ -28,9 +27,9 @@ import androidx.media3.extractor.TrackOutput
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-// Monkey's Audio (.ape) playback: Media3 has no APE extractor, and the FFmpeg extension doesn't open APE,
-// though its library has the decoder. The extractor cuts the file into frames as FFmpeg's APE demuxer does,
-// the decoder hands them to FFmpeg through jni/ape.c.
+// Monkey's Audio (.ape) playback: Media3 has no APE extractor, and the FFmpeg extension has no APE decoder.
+// The extractor cuts the file into frames as FFmpeg's APE demuxer does, the decoder hands them to FFmpeg's
+// APE decoder, built alone (jni/build-ffmpeg.sh, jni/ape.c).
 
 private const val MIME = "audio/x-ape"
 
@@ -204,8 +203,7 @@ class ApeDecoder(format: Format) : SimpleDecoder<DecoderInputBuffer, SimpleDecod
     }
 
     companion object {
-        /** Whether the native libraries load: the FFmpeg extension's and ours. */
-        val available by lazy { FfmpegLibrary.isAvailable() && runCatching { System.loadLibrary("ape") }.isSuccess }
+        val available by lazy { runCatching { System.loadLibrary("ape") }.isSuccess }
 
         @JvmStatic private external fun open(extradata: ByteArray, sampleRate: Int, channels: Int, bits: Int): Long
         @JvmStatic private external fun decode(handle: Long, input: ByteBuffer, size: Int, output: ByteBuffer): Int

@@ -4,6 +4,9 @@ val commitCount = providers.exec { commandLine("git", "rev-list", "--count", "HE
 // versionCode is the commit time of HEAD in minutes: unlike the commit count, it doesn't drop when a branch is squash-merged.
 val commitMinutes = providers.exec { commandLine("git", "log", "-1", "--format=%ct") }.standardOutput.asText.get().trim().toLong().div(60).toInt()
 
+// FFmpeg's APE decoder alone, built once (src/main/jni/build-ffmpeg.sh).
+val ffmpegApeDir = layout.buildDirectory.dir("ffmpeg-ape")
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -20,6 +23,7 @@ android {
         versionCode = commitMinutes
         versionName = "$baseVersion.$commitCount"
         ndk { abiFilters += "arm64-v8a" }
+        externalNativeBuild { ndkBuild { arguments += "FFMPEG=${ffmpegApeDir.get().asFile}" } }
     }
     // CI signs with the Mac's debug key from a file named by DEBUG_KEYSTORE_FILE, so the phone accepts updates.
     signingConfigs { getByName("debug") { System.getenv("DEBUG_KEYSTORE_FILE")?.let { storeFile = file(it) } } }
@@ -36,10 +40,19 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
-    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } } // APE decoding, Ape.kt
+    // APE decoding (Ape.kt): jni/ape.c with FFmpeg's APE decoder built by the ffmpegApe task.
+    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } }
     // The Claude SDK's dependencies ship the same license and manifest files.
     packaging { resources { excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") } }
 }
+
+val ffmpegApe = tasks.register<Exec>("ffmpegApe") {
+    val ndk = androidComponents.sdkComponents.ndkDirectory
+    inputs.file("src/main/jni/build-ffmpeg.sh")
+    outputs.dir(ffmpegApeDir)
+    doFirst { commandLine("sh", "src/main/jni/build-ffmpeg.sh", ndk.get().asFile, ffmpegApeDir.get().asFile) }
+}
+tasks.configureEach { if (name.startsWith("configureNdkBuild") || name.startsWith("buildNdkBuild")) dependsOn(ffmpegApe) }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
