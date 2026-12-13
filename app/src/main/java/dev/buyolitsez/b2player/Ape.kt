@@ -168,7 +168,8 @@ class ApeExtractor : Extractor {
 
 @UnstableApi
 class ApeDecoder(format: Format) : SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, DecoderException>(
-    arrayOfNulls<DecoderInputBuffer>(4), arrayOfNulls<SimpleDecoderOutputBuffer>(4),  // filled with createInputBuffer and createOutputBuffer
+    // Only the counts matter: SimpleDecoder fills the arrays with createInputBuffer and createOutputBuffer.
+    Array(4) { DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DISABLED) }, Array(4) { SimpleDecoderOutputBuffer {} },
 ) {
     val channels = format.channelCount
     val sampleRate = format.sampleRate
