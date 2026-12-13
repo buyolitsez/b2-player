@@ -537,6 +537,12 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      * unless it came from the last take-over itself.
      */
     fun takeOver(h: Handoff) {
+        // The computer sent away from (Arch, when Mac was picked): its pause does not hide that the other one plays.
+        if (!h.playing && h.device == app.handoffs.stopping && h.device != active && System.currentTimeMillis() - app.handoffs.sentAt < 60_000) {
+            AppLog.d("handoff", "Ignored the pause of ${h.device}, which stopped for $active")
+            app.handoffs.taken(h)
+            return
+        }
         if (h.device == sending) { sending = null; handoffNote = null }
         if (h.playing) pausedOn = null
         val c = controller ?: return
