@@ -17,7 +17,7 @@ tar -xJf "$WORK/ffmpeg.tar.xz" -C "$WORK"
 cd "$WORK/ffmpeg-$VERSION"
 ./configure --prefix="$OUT" --target-os=android --arch=aarch64 --enable-cross-compile \
     --cc="$TC/aarch64-linux-android$API-clang" --nm="$TC/llvm-nm" --ar="$TC/llvm-ar" --ranlib="$TC/llvm-ranlib" \
-    --strip="$TC/llvm-strip" --enable-pic --enable-static --disable-shared --disable-autodetect --disable-everything \
+    --strip="$TC/llvm-strip" --extra-cflags=-w --enable-pic --enable-static --disable-shared --disable-autodetect --disable-everything \
     --disable-programs --disable-doc --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale \
     --disable-swresample --disable-network --enable-decoder=ape > /dev/null
 make -j"$(getconf _NPROCESSORS_ONLN)" install > /dev/null
