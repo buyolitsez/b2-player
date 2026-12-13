@@ -122,13 +122,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        // A sync that failed for lack of network runs again when the network is back or the app is opened again.
+        // A sync that failed for lack of network runs again when the network is back or the app is opened again,
+        // and so does a request to the computer that couldn't reach it (Tailscale coming up is a new network).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                ui.addAlbums.retryUnreachable()
                 val cm = getSystemService(ConnectivityManager::class.java)
                 val callback = object : ConnectivityManager.NetworkCallback() {
                     override fun onAvailable(network: Network) {
-                        lifecycleScope.launch { if (ui.offline && ui.status != Ui.UPDATING) ui.refreshCatalog() }
+                        lifecycleScope.launch {
+                            if (ui.offline && ui.status != Ui.UPDATING) ui.refreshCatalog()
+                            ui.addAlbums.retryUnreachable()
+                        }
                     }
                 }
                 cm.registerDefaultNetworkCallback(callback)

@@ -135,16 +135,18 @@ class AddAlbums(private val ui: Ui) {
     var unreachable by mutableStateOf<(() -> Unit)?>(null)
         private set
 
-    /** Connects Tailscale (its app opens if it can't connect by itself), then tries the request again. */
+    /** Connects Tailscale (its app opens if it can't connect by itself); the request runs again once the VPN is up. */
     fun turnOnTailscale() {
         val ctx = ui.context
         val connect = Intent("com.tailscale.ipn.CONNECT_VPN").setPackage(TAILSCALE)
         val launched = runCatching { ctx.startActivity(connect) }.isSuccess ||  // Tailscale's automation action
             ctx.packageManager.getLaunchIntentForPackage(TAILSCALE)?.let { runCatching { ctx.startActivity(it) }.isSuccess } == true
         if (!launched) return ui.toast("Tailscale isn't installed")
-        val retry = unreachable ?: return
-        ui.scope.launch { delay(4000); retry() }
+        ui.scope.launch { delay(5000); retryUnreachable() }  // in case Tailscale was on already and no new network comes
     }
+
+    /** Runs the request that couldn't reach the computer again: on a new network (Tailscale's VPN) and on return to the app. */
+    fun retryUnreachable() { unreachable?.invoke() }
 
     private fun run(what: String, block: suspend () -> Unit) {
         if (busy != null) return
