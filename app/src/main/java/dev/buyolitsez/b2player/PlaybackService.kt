@@ -23,6 +23,9 @@ import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.analytics.AnalyticsCollector
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
@@ -76,9 +79,18 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val player = ExoPlayer.Builder(this)
             .setRenderersFactory(
-                DefaultRenderersFactory(this).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                object : DefaultRenderersFactory(this) {
+                    override fun buildAudioRenderers(
+                        context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: MediaCodecSelector,
+                        enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: Handler,
+                        eventListener: AudioRendererEventListener, out: ArrayList<Renderer>,
+                    ) {
+                        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+                        out += ApeRenderer(eventHandler, eventListener, audioSink)
+                    }
+                }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             )
-            .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory, extractorsFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true,
             )
