@@ -36,6 +36,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    externalNativeBuild { ndkBuild { path = file("src/main/jni/Android.mk") } } // APE decoding, Ape.kt
     // The Claude SDK's dependencies ship the same license and manifest files.
     packaging { resources { excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") } }
 }
