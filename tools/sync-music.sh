@@ -31,7 +31,7 @@ if [ ${#only[@]} -eq 0 ] && restic_running; then
   exit 1
 fi
 
-common=(--fast-list --transfers 8 --checkers 16 --exclude ".DS_Store" --exclude "._*" --progress)
+common=(--fast-list --transfers 8 --checkers 16 --exclude ".DS_Store" --exclude "._*" --exclude "*.parts" --progress)
 
 if [ ${#only[@]} -eq 0 ]; then
   rclone copy "$MUSIC" "$REMOTE/music" "${common[@]}" ${flags[@]+"${flags[@]}"}
