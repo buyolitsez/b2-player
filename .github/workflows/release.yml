@@ -43,7 +43,7 @@ jobs:
           keytool -list -v -keystore "$RUNNER_TEMP/debug.keystore" -storepass android | grep SHA256
 
       - name: Build
-        run: ./gradlew assembleRelease
+        run: ./gradlew :core:test assembleRelease
 
       # PRs only check that the APK builds; releases come from main.
       - name: Publish

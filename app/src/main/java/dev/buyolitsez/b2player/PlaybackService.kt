@@ -32,6 +32,9 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -73,6 +76,7 @@ class PlaybackService : MediaSessionService() {
     /** A [SHUFFLE_ORDER] waiting for the queue it was made for: the controller's edits can arrive after it. */
     private var pendingOrder: Pair<IntArray, Int>? = null
     private var retriedAuth = false
+    private var skipped = 0   // tracks skipped in a row for an error, see onPlayerError
     private var switchedAt = 0L   // track change not yet audible, for the "Sound after" log line
 
     override fun onCreate() {
@@ -90,7 +94,7 @@ class PlaybackService : MediaSessionService() {
                     }
                 }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             )
-            .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory, extractorsFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory, extractorsFactory).setLoadErrorHandlingPolicy(NetworkPatience))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true,
             )
@@ -140,6 +144,11 @@ class PlaybackService : MediaSessionService() {
                 val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
                 if (http?.responseCode == 401 && !retriedAuth) {
                     retriedAuth = true; app.b2.invalidate(); player.prepare()
+                }
+                // A file that is gone or can't be decoded: the queue goes on with the next track. Not for a lost
+                // network, which was waited for already, and not on and on through a queue where nothing plays.
+                else if (!isNetworkError(error) && player.hasNextMediaItem() && ++skipped <= 3) {
+                    player.seekToNextMediaItem(); player.prepare()
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -323,7 +332,7 @@ class PlaybackService : MediaSessionService() {
             }
             if (app.sleepAt.value == null && player.volume < 1f) player.volume = 1f
             if (!player.isPlaying) continue
-            retriedAuth = false
+            retriedAuth = false; skipped = 0
             // Keep the position fresh, so a killed process resumes close to where it was.
             if (++tick % 10 == 0) saveQueue(player)
             listenedMs += 1000
@@ -545,6 +554,16 @@ fun moveInOrder(order: List<Int>, from: Int, to: Int): List<Int> {
     }.filter { it != to }
     val at = if (to == 0) 0 else rest.indexOf(to - 1) + 1
     return rest.take(at) + to + rest.drop(at)
+}
+
+/**
+ * A lost network is waited out for about ten minutes, a retry every 5 s, so playback goes on by itself when it is
+ * back; ExoPlayer gives up after three tries. An answer from B2 (401, 404) fails at once: waiting doesn't change it.
+ */
+@UnstableApi
+private object NetworkPatience : DefaultLoadErrorHandlingPolicy(120) {
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
+        if (info.exception is HttpDataSource.InvalidResponseCodeException) C.TIME_UNSET else super.getRetryDelayMsFor(info)
 }
 
 /**

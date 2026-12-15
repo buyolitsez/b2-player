@@ -12,7 +12,8 @@ import java.net.URL
 import java.security.MessageDigest
 
 /** Access to the bucket through the native B2 API: one authorize call, then plain GETs (and small uploads). */
-fun sha1Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-1").digest(bytes).joinToString("") { "%02x".format(it) }
+fun sha1Hex(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-1").digest(bytes))
+private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 
 class B2(private val context: Context) {
     data class Settings(val keyId: String, val appKey: String, val bucket: String) {
@@ -182,7 +183,8 @@ class B2(private val context: Context) {
 
     /**
      * [onProgress] gets the share of the file written so far, 0..1. With [resume] a failed download keeps
-     * what it got and the next call continues from there.
+     * what it got and the next call continues from there. The file is checked against B2's SHA-1 of it: a part
+     * continued after the file was replaced in the bucket, or bytes damaged on the way, must not pass for the file.
      */
     fun download(key: String, dst: File, resume: Boolean = false, onProgress: (Float) -> Unit = {}) {
         dst.parentFile?.mkdirs()
@@ -193,18 +195,25 @@ class B2(private val context: Context) {
             val c = open(key, from = tmp.length())
             var written = if (c.responseCode == 206) tmp.length() else 0L
             val total = written + c.contentLengthLong
+            val sha = MessageDigest.getInstance("SHA-1")
+            val buf = ByteArray(64 shl 10)
+            if (written > 0) tmp.inputStream().use { part -> while (true) { val n = part.read(buf); if (n < 0) break; sha.update(buf, 0, n) } }
             c.inputStream.use { input ->
                 FileOutputStream(tmp, written > 0).use { out ->
-                    val buf = ByteArray(64 shl 10)
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
+                        sha.update(buf, 0, n)
                         written += n
                         if (total > 0) onProgress(written.toFloat() / total)
                     }
                 }
             }
+            // Files that rclone uploaded in parts have their SHA-1 in the second header.
+            val expected = (c.getHeaderField("x-bz-content-sha1")?.takeIf { it != "none" } ?: c.getHeaderField("x-bz-info-large_file_sha1"))
+                ?.removePrefix("unverified:")
+            if (expected != null && expected != hex(sha.digest())) { tmp.delete(); throw IOException("checksum mismatch: $key") }
             if (!tmp.renameTo(dst) && !dst.exists()) throw IOException("rename failed: $dst")
             done = true
         } finally {
