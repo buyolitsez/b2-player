@@ -134,7 +134,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             Text("-" + formatTime((t.duration - at).coerceAtLeast(0.0)), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { c.shuffleModeEnabled = !ui.shuffle }
+            SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { ui.toggleShuffle() }
             SmallIcon(Icons.Default.SkipPrevious, white, 40.dp) { c.seekToPrevious() }
             Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { ui.remote.togglePlay(c) }, Alignment.Center) {
                 Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(38.dp), tint = Color.Black)
@@ -310,8 +310,7 @@ private fun MiniProgress(ui: Ui, c: Player, t: Track) {
 fun QueueScreen(ui: Ui, cat: Catalog) {
     val ids = ui.queueIds
     val tracks = ids.map { cat.byId[it] }
-    // Rows follow the play order; with shuffle on that is not the queue order.
-    val order = ui.playOrder.takeIf { it.size == ids.size } ?: ids.indices.toList()
+    val order = ids.indices.toList()
     val keys = stableKeys(ids)
     val indexOf = remember(keys) { keys.withIndex().associate { (i, k) -> k to i } }
     val listState = rememberLazyListState()
@@ -322,13 +321,9 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
         scroller = rememberScroller(listState, with(LocalDensity.current) { 150.dp.toPx() })) { from, to ->
         val a = indexOf[from.key] ?: return@rememberReorderableLazyListState
         val b = indexOf[to.key] ?: return@rememberReorderableLazyListState
-        // A moved track plays after the track above it in the queue (see Ui.moveInQueue), so it goes
-        // after the row it passes going down, or after the row above that one going up.
-        val pb = order.indexOf(b)
-        val above = if (pb > order.indexOf(a)) b else order.getOrNull(pb - 1)
-        ui.moveInQueue(a, above?.let { if (a < it) it else it + 1 } ?: 0)
+        ui.moveInQueue(a, b)
     }
-    val at = order.indexOf(ui.currentIndex).coerceAtLeast(0)
+    val at = ui.currentIndex.coerceAtLeast(0)
     val saved = remember(ui.version) { ui.library.savedQueues }
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
     var showSaved by remember { mutableStateOf(false) }
@@ -360,9 +355,9 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                 Box {
                     SmallIcon(Icons.Default.MoreVert, Color.White, 22.dp) { menu = true }
                     DropdownMenu(menu, { menu = false }, containerColor = Gray2) {
-                        // The player's shuffle mode, as in Now Playing; turning it off plays the queue in its own order.
+                        // Shuffle, as in Now Playing; turning it off puts the queue back in the order it was added in.
                         DropdownMenuItem({ Text(if (ui.shuffle) "Unshuffle" else "Shuffle") },
-                            { menu = false; ui.controller?.shuffleModeEnabled = !ui.shuffle }, leadingIcon = { Icon(Icons.Default.Shuffle, null) })
+                            { menu = false; ui.toggleShuffle() }, leadingIcon = { Icon(Icons.Default.Shuffle, null) })
                         DropdownMenuItem({ Text("Save as playlist") }, { menu = false; ui.saveQueueAsPlaylist() }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) })
                         DropdownMenuItem({ Text("Clear") }, { menu = false; ui.clearQueue() }, leadingIcon = { Icon(Icons.Default.ClearAll, null) })
                     }
@@ -394,9 +389,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                 if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
                 items(rows, key = { keys[it] }) { i ->
                     val t = tracks[i] ?: return@items
-                    val pos = order.indexOf(i)
                     ReorderableItem(reorder, key = keys[i], enabled = drag) {
-                        Box(Modifier.background(if (pos == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (pos < at) 0.5f else 1f)) {
+                        Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
                             TrackRow(ui, t, showCover = true, onClick = { ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
                                 dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
                                 dragModifier = if (drag) longPressDrag() else Modifier)

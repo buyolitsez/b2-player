@@ -31,7 +31,6 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
-import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -73,8 +72,6 @@ class PlaybackService : MediaSessionService() {
     private var lastHistorySync = 0L
     private var listenJob: Job? = null
     private var bufferingSince = 0L
-    /** A [SHUFFLE_ORDER] waiting for the queue it was made for: the controller's edits can arrive after it. */
-    private var pendingOrder: Pair<IntArray, Int>? = null
     private var retriedAuth = false
     private var skipped = 0   // tracks skipped in a row for an error, see onPlayerError
     private var switchedAt = 0L   // track change not yet audible, for the "Sound after" log line
@@ -160,8 +157,6 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             override fun onEvents(p: Player, events: Player.Events) {
-                if (events.contains(Player.EVENT_TIMELINE_CHANGED)) applyOrder(player)
-                if (events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)) updateButtons()
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
                     saveQueue(player)
                 }
@@ -177,43 +172,12 @@ class PlaybackService : MediaSessionService() {
             // Without these the running app is only brought to the front and never sees the extra.
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        // A new queue or shuffle turned on: the current track goes first in the shuffle order.
         val sessionPlayer = object : ForwardingPlayer(player) {
             // "Next" stays in the media controls on the last track too, where it does nothing, so the buttons don't shift.
             override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon().add(Player.COMMAND_SEEK_TO_NEXT).build()
             override fun isCommandAvailable(command: Int) = command == Player.COMMAND_SEEK_TO_NEXT || super.isCommandAvailable(command)
-            override fun setMediaItems(items: MutableList<MediaItem>) { super.setMediaItems(items); shuffleFromCurrent(player) }
-            override fun setMediaItems(items: MutableList<MediaItem>, resetPosition: Boolean) {
-                super.setMediaItems(items, resetPosition); shuffleFromCurrent(player)
-            }
-            override fun setMediaItems(items: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
-                super.setMediaItems(items, startIndex, startPositionMs); shuffleFromCurrent(player)
-            }
-            override fun setShuffleModeEnabled(enabled: Boolean) {
-                if (enabled) shuffleFromCurrent(player)
-                super.setShuffleModeEnabled(enabled)
-            }
-            // With shuffle on, ExoPlayer puts added or moved tracks at random places in the play order.
-            // "Play next" must play them next, and "Add to queue" must play them last.
-            override fun addMediaItems(index: Int, items: MutableList<MediaItem>) {
-                val next = index == player.currentMediaItemIndex + 1
-                val last = index >= player.mediaItemCount
-                super.addMediaItems(index, items)
-                if (next || last) placeInShuffle(player, index, items.size, next)
-            }
-            override fun addMediaItems(items: MutableList<MediaItem>) {
-                val at = player.mediaItemCount
-                super.addMediaItems(items)
-                placeInShuffle(player, at, items.size, next = false)
-            }
-            // A moved track plays right after the track now above it in the queue, see [moveInOrder].
-            override fun moveMediaItem(currentIndex: Int, newIndex: Int) {
-                val order = playOrder(player)
-                super.moveMediaItem(currentIndex, newIndex)
-                if (player.shuffleModeEnabled && order.size == player.mediaItemCount) {
-                    player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(moveInOrder(order, currentIndex, newIndex).toIntArray(), System.nanoTime()))
-                }
-            }
+            // Shuffle asked for from outside the app (a car, a Bluetooth remote) is the app's own, see [setShuffle].
+            override fun setShuffleModeEnabled(enabled: Boolean) = setShuffle(player, enabled)
         }
         session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(open)
@@ -221,7 +185,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo) =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(s)
-                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(LIKE).add(SHUFFLE).add(SHUFFLE_ORDER).add(LITE).build())
+                        .setAvailableSessionCommands(MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(LIKE).add(SHUFFLE).add(LITE).build())
                         // The platform session (Bluetooth, system UI) gets these commands too: without the timeline Media3
                         // doesn't publish the whole queue there, and PlatformQueue puts in the tracks around the current one.
                         .apply { if (s.isMediaNotificationController(c)) setAvailablePlayerCommands(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon().remove(Player.COMMAND_GET_TIMELINE).build()) }
@@ -230,9 +194,8 @@ class PlaybackService : MediaSessionService() {
                     s: MediaSession, c: MediaSession.ControllerInfo, command: SessionCommand, args: Bundle,
                 ): ListenableFuture<SessionResult> {
                     if (command == LIKE) track(player.currentMediaItem)?.let { app.setLiked(listOf(it), !app.library.isLiked(it)) }
-                    if (command == SHUFFLE) player.shuffleModeEnabled = !player.shuffleModeEnabled
+                    if (command == SHUFFLE) setShuffle(player, !app.prefs.shuffle.value)
                     if (command == LITE) switchFiles(player)
-                    if (command == SHUFFLE_ORDER) args.getIntArray("order")?.let { pendingOrder = it to args.getInt("ids"); applyOrder(player) }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 override fun onMediaButtonEvent(s: MediaSession, c: MediaSession.ControllerInfo, intent: Intent): Boolean {
@@ -270,7 +233,7 @@ class PlaybackService : MediaSessionService() {
         val t = track(s.player.currentMediaItem)
         s.setMediaButtonPreferences(if (t == null) ImmutableList.of() else {
             val liked = app.library.isLiked(t)
-            val shuffle = s.player.shuffleModeEnabled
+            val shuffle = app.prefs.shuffle.value
             ImmutableList.of(
                 CommandButton.Builder(if (shuffle) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF)
                     .setCustomIconResId(if (shuffle) R.drawable.ic_shuffle_small_on else R.drawable.ic_shuffle_small_off)
@@ -365,41 +328,38 @@ class PlaybackService : MediaSessionService() {
             // Not prepared here: the service is recreated on every app start, and preparing would load
             // the track (and its neighbours) each time. Play prepares it (MediaSession does that).
             player.setMediaItems(items, current.coerceAtLeast(0), if (current >= 0) q.positionMs else 0)
-            shuffleFromCurrent(player)
         }
     }
 
-    /** Shuffle order that starts with the current track, the rest in random order. */
-    private fun shuffleFromCurrent(player: ExoPlayer) {
+    /**
+     * The queue is kept in play order, so shuffle is an edit of it: turned on, the other tracks go after the current
+     * one in random order; turned off, they go back to the order they were added in ([Library.queueSource]). The
+     * current track is not touched, so it doesn't stop.
+     */
+    private fun setShuffle(player: ExoPlayer, on: Boolean) {
+        app.prefs.shuffle.set(on)
+        updateButtons()
         val n = player.mediaItemCount
-        if (n == 0) return
-        val first = player.currentMediaItemIndex.coerceIn(0, n - 1)
-        val order = intArrayOf(first) + (0 until n).filter { it != first }.shuffled().toIntArray()
-        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
-    }
-
-    /** With shuffle on: puts queue items [from, from + count) right after the current track in the play order, or last. */
-    private fun placeInShuffle(player: ExoPlayer, from: Int, count: Int, next: Boolean) {
-        if (!player.shuffleModeEnabled || count == 0) return
-        val order = playOrder(player)
-        if (order.size != player.mediaItemCount) return
-        val added = from until from + count
-        val rest = order.filter { it !in added }
-        val at = if (next) rest.indexOf(player.currentMediaItemIndex) + 1 else rest.size
-        val newOrder = rest.take(at) + added + rest.drop(at)
-        player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(newOrder.toIntArray(), System.nanoTime()))
-    }
-
-    private fun applyOrder(player: ExoPlayer) {
-        val (order, ids) = pendingOrder ?: return
-        if ((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.hashCode() != ids) return
-        pendingOrder = null
-        if (order.sorted() == (0 until player.mediaItemCount).toList()) player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, System.nanoTime()))
+        val cur = player.currentMediaItemIndex
+        if (n < 2) return
+        val rest = (0 until n).filter { it != cur }.map { player.getMediaItemAt(it) }
+        val (before, after) = if (on) emptyList<MediaItem>() to rest.shuffled() else {
+            val place = app.library.queueSource.withIndex().associate { (i, id) -> id to i }
+            fun placeOf(item: MediaItem) = place[item.mediaId] ?: Int.MAX_VALUE
+            // A source without the current track is of another queue: nothing to go back to.
+            val at = player.currentMediaItem?.let { place[it.mediaId] } ?: return
+            rest.sortedBy { placeOf(it) }.partition { placeOf(it) < at }
+        }
+        player.removeMediaItems(cur + 1, n)
+        player.removeMediaItems(0, cur)
+        player.addMediaItems(0, before)
+        player.addMediaItems(after)
+        AppLog.d("player", "Shuffle $on: $n tracks")
     }
 
     /**
      * Lite streaming was turned on or off: the queue's tracks switch to the other files. The current
-     * track is reloaded at the same place only if its file changes; the play order stays.
+     * track is reloaded at the same place only if its file changes.
      */
     private fun switchFiles(player: ExoPlayer) = app.scope.launch(Dispatchers.Main) {
         val n = player.mediaItemCount
@@ -415,7 +375,6 @@ class PlaybackService : MediaSessionService() {
         if (changed.isEmpty()) return@launch
         val cur = player.currentMediaItemIndex
         val pos = player.currentPosition
-        val order = playOrder(player)
         if (cur in changed) {
             player.replaceMediaItems(0, n, items)
             player.seekTo(cur, pos)
@@ -423,15 +382,7 @@ class PlaybackService : MediaSessionService() {
             player.replaceMediaItems(cur + 1, n, items.subList(cur + 1, n))
             player.replaceMediaItems(0, cur, items.subList(0, cur))
         }
-        if (order.size == n) player.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order.toIntArray(), System.nanoTime()))
         AppLog.i("player", "Lite ${app.prefs.liteStreaming.value}: ${changed.size} tracks switched")
-    }
-
-    private fun playOrder(player: Player): List<Int> {
-        val tl = player.currentTimeline
-        return generateSequence(tl.getFirstWindowIndex(true).takeIf { it != C.INDEX_UNSET }) {
-            tl.getNextWindowIndex(it, Player.REPEAT_MODE_OFF, true).takeIf { i -> i != C.INDEX_UNSET }
-        }.toList()
     }
 
     /** Debounced: remembers the queue and position so it survives app restarts. */
@@ -454,7 +405,7 @@ class PlaybackService : MediaSessionService() {
         var i = player.currentMediaItemIndex
         for (n in 0 until app.prefs.prefetchCount.value) {
             if (i == C.INDEX_UNSET) break
-            i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, false)
             if (i == C.INDEX_UNSET) break
             val item = player.getMediaItemAt(i)
             val uri = item.localConfiguration?.uri?.takeIf { it.scheme == "b2" } ?: continue
@@ -485,7 +436,6 @@ class PlaybackService : MediaSessionService() {
     private companion object {
         const val HEAD = 8L shl 20
         val LIKE = SessionCommand("dev.buyolitsez.b2player.LIKE", Bundle.EMPTY)
-        val SHUFFLE = SessionCommand("dev.buyolitsez.b2player.SHUFFLE", Bundle.EMPTY)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
@@ -530,31 +480,11 @@ class PlaybackService : MediaSessionService() {
 
 }
 
-/**
- * Sets the shuffle order to the queue indices in "order" (an int array) once the queue is the one whose
- * media ids have the hash code "ids", e.g. to keep the order across a queue filter change.
- */
-val SHUFFLE_ORDER = SessionCommand("dev.buyolitsez.b2player.SHUFFLE_ORDER", Bundle.EMPTY)
+/** Turns shuffle on or off, from the app and from the media controls; see PlaybackService.setShuffle. */
+val SHUFFLE = SessionCommand("dev.buyolitsez.b2player.SHUFFLE", Bundle.EMPTY)
 
 /** Lite streaming was turned on or off, see [Prefs.liteStreaming]. */
 val LITE = SessionCommand("dev.buyolitsez.b2player.LITE", Bundle.EMPTY)
-
-/**
- * [order] (queue indices in play order) after the queue item at [from] moves to [to]: the moved item
- * goes right after the item now above it in the queue, or first when it is now at the top.
- */
-fun moveInOrder(order: List<Int>, from: Int, to: Int): List<Int> {
-    val rest = order.map { i ->
-        when {
-            i == from -> to
-            from < to && i in from + 1..to -> i - 1
-            from > to && i in to until from -> i + 1
-            else -> i
-        }
-    }.filter { it != to }
-    val at = if (to == 0) 0 else rest.indexOf(to - 1) + 1
-    return rest.take(at) + to + rest.drop(at)
-}
 
 /**
  * A lost network is waited out for about ten minutes, a retry every 5 s, so playback goes on by itself when it is

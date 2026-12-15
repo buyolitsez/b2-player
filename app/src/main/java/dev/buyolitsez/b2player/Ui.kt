@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
@@ -125,13 +124,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     var currentIndex by mutableIntStateOf(0)
     var queueIds by mutableStateOf(listOf<String>())
     var playing by mutableStateOf(false)
-    var shuffle by mutableStateOf(false)
+    /** The queue is in play order, so shuffle is only a mark here; PlaybackService.setShuffle reorders the queue. */
+    val shuffle get() = prefs.shuffle.value
+    fun toggleShuffle() { controller?.sendCustomCommand(SHUFFLE, Bundle.EMPTY) }
     var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
     var nextId by mutableStateOf<String?>(null)
-    /** Queue indices in play order: the shuffle order when shuffle is on. */
-    var playOrder by mutableStateOf(listOf<Int>())
-    /** The queue and play order [moveInQueue] expects, see [sync]. */
-    private var movedOrder: Pair<List<String>, List<Int>>? = null
 
     init {
         // Likes from here and from the media notification re-read the lists.
@@ -158,50 +155,25 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
     }
 
-    /**
-     * After a removal with shuffle on, the controller shows the rest of the queue in queue order until the player's
-     * order arrives, about 100 ms later. The rows would jump there and back, and the queue list kept blank rows.
-     */
     private fun removeFromPlayer(gone: List<Int>) {
         val c = controller ?: return
-        if (shuffle && playOrder.size == queueIds.size) {
-            val kept = queueIds.indices - gone.toSet()
-            val newIndex = kept.withIndex().associate { (j, i) -> i to j }
-            movedOrder = kept.map { queueIds[it] } to playOrder.mapNotNull { newIndex[it] }
-        }
         gone.sortedDescending().forEach { c.removeMediaItem(it) }
     }
 
     /**
-     * [events] null reads everything. The queue and its play order are read again only when they change:
+     * [events] null reads everything. The queue is read again only when it changes:
      * with the whole library queued that takes tens of ms, and a track change brings several events.
      */
     fun sync(p: Player, events: Player.Events? = null) {
         currentId = p.currentMediaItem?.mediaId
         currentIndex = p.currentMediaItemIndex
-        val queueChanged = events == null ||
-            events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
+        val queueChanged = events == null || events.contains(Player.EVENT_TIMELINE_CHANGED)
         if (queueChanged) queueIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
         playing = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
         remote.onSync(p)
-        shuffle = p.shuffleModeEnabled
         repeat = p.repeatMode
         nextId = p.nextMediaItemIndex.takeIf { it >= 0 }?.let { p.getMediaItemAt(it).mediaId }
-        if (queueChanged) syncOrder(p)
         assistant.moreRadio()
-    }
-
-    private fun syncOrder(p: Player) {
-        val tl = p.currentTimeline
-        val order = if (!p.shuffleModeEnabled || tl.isEmpty) queueIds.indices.toList()
-        else generateSequence(tl.getFirstWindowIndex(true).takeIf { it != C.INDEX_UNSET }) {
-            tl.getNextWindowIndex(it, Player.REPEAT_MODE_OFF, true).takeIf { i -> i != C.INDEX_UNSET }
-        }.toList().takeIf { it.size == queueIds.size } ?: queueIds.indices.toList()
-        // After a move the controller shows the moved track at a random place in the play order until the
-        // player's order arrives; a dragged row would jump there and back.
-        val moved = movedOrder?.takeIf { it.first == queueIds && p.shuffleModeEnabled }
-        if (moved == null || moved.second == order) movedOrder = null
-        playOrder = moved?.second ?: order
     }
 
     // ---------- navigation ----------
@@ -301,7 +273,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         assistant.stopRadio()
         library.queueSource = q.ids
         library.queueName = q.name
-        if (shuffle != null) c.shuffleModeEnabled = shuffle
+        if (shuffle != null) prefs.shuffle.set(shuffle)
         c.setMediaItems(items, q.index.coerceIn(0, items.size - 1), q.positionMs)
         c.playWhenReady = play
         c.prepare()
@@ -314,7 +286,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     fun restoreReplaced(): Boolean {
         val c = controller ?: return false
         val (q, shuffle) = replaced ?: return false
-        replaced = snapshot()?.let { it to c.shuffleModeEnabled }
+        replaced = snapshot()?.let { it to this.shuffle }
         restore(q, play = true, shuffle = shuffle)
         return true
     }
@@ -331,10 +303,10 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         prefs.queueFilter.set(LikeFilter.All.name)
         val start = index.coerceIn(0, tracks.size - 1)
         val before = snapshot()
-        val wasShuffled = c.shuffleModeEnabled
+        val wasShuffled = shuffle
         assistant.stopRadio()
         // "Shuffle" turns shuffle on, a plain play turns it off: an album started with Play plays in order.
-        c.shuffleModeEnabled = shuffled
+        prefs.shuffle.set(shuffled)
         AppLog.d("ui", "Play ${tracks.size} tracks from ${tracks.first().album.dir}, start $start, shuffle $shuffled")
         val t0 = SystemClock.elapsedRealtime()
         // Downloaded files are looked up for each track: too slow for the main thread with the whole library.
@@ -344,9 +316,12 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         library.queueSource = tracks.map { it.id }
         library.queueName = name
         // Shuffle starts on a downloaded track when there is one: it sounds at once, also on a bad network.
-        val first = if (!shuffled) start
-            else items.indices.filter { items[it].localConfiguration?.uri?.scheme == "file" }.randomOrNull() ?: tracks.indices.random()
-        c.setMediaItems(items, first, if (shuffled) 0 else positionMs)
+        // The rest follow in random order: the queue is kept in play order.
+        val queue = if (!shuffled) items else {
+            val first = items.indices.filter { items[it].localConfiguration?.uri?.scheme == "file" }.randomOrNull() ?: items.indices.random()
+            listOf(items[first]) + (items.indices - first).shuffled().map { items[it] }
+        }
+        c.setMediaItems(queue, if (shuffled) 0 else start, if (shuffled) 0 else positionMs)
         c.prepare(); c.play()
         if (before != null && before.ids != tracks.map { it.id }) {
             replaced = before to wasShuffled
@@ -392,7 +367,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
      */
     private fun source() = library.queueSource.takeIf { currentId in it } ?: queueIds
 
-    /** With shuffle on, [source] in play order, so a filter change keeps the order; see [setQueueFilter]. */
+    /** With shuffle on, [source] in play order with the tracks the filter leaves out, so a filter change keeps the order; see [setQueueFilter]. */
     private var shuffledSource = listOf<String>()
 
     private var filterJob: Job? = null
@@ -414,44 +389,28 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         val cur = c.currentMediaItemIndex
         val src = source()
         library.queueSource = src
-        val at = src.indexOf(c.currentMediaItem?.mediaId).takeIf { it >= 0 }
-        fun items(ids: List<String>) = library.mediaItems(ids.mapNotNull { cat.byId[it] }.filter { passes(it) })
-        val (before, after) = withContext(Dispatchers.IO) {
-            if (at == null) emptyList<androidx.media3.common.MediaItem>() to items(src)
-            else items(src.take(at)) to items(src.drop(at + 1))
-        }
-        if (controller !== c || c.currentMediaItemIndex != cur) return
-        AppLog.d("ui", "Queue filter ${queueFilter.name}: ${before.size + after.size + 1} of ${src.size} tracks")
         // With shuffle on, the same play order as before; tracks the filter left out before go at random places after the current one.
-        val order = if (!c.shuffleModeEnabled) null else {
+        val ordered = if (!shuffle) src else {
             val inSrc = src.toSet()
-            val sh = keepOrder(playOrder.map { queueIds[it] }, shuffledSource.filter { it in inSrc }).toMutableList()
+            val sh = keepOrder(queueIds, shuffledSource.filter { it in inSrc }).toMutableList()
             val from = sh.indexOf(currentId) + 1
             (src - sh.toSet()).forEach { sh.add((from..sh.size).random(), it) }
             shuffledSource = sh
-            val indices = (before + after).withIndex().groupBy({ it.value.mediaId }, { if (it.index < before.size) it.index else it.index + 1 })
-                .mapValues { it.value.toMutableList() }.toMutableMap()
-            indices[currentId ?: ""] = mutableListOf(before.size)
-            sh.mapNotNull { indices[it]?.removeFirstOrNull() }.takeIf { it.size == before.size + after.size + 1 }
+            sh
         }
+        val at = ordered.indexOf(c.currentMediaItem?.mediaId).takeIf { it >= 0 }
+        fun items(ids: List<String>) = library.mediaItems(ids.mapNotNull { cat.byId[it] }.filter { passes(it) })
+        val (before, after) = withContext(Dispatchers.IO) {
+            if (at == null) emptyList<androidx.media3.common.MediaItem>() to items(ordered)
+            else items(ordered.take(at)) to items(ordered.drop(at + 1))
+        }
+        if (controller !== c || c.currentMediaItemIndex != cur) return
+        AppLog.d("ui", "Queue filter ${queueFilter.name}: ${before.size + after.size + 1} of ${src.size} tracks")
         // The current track is not touched, so it doesn't stop.
         c.removeMediaItems(cur + 1, c.mediaItemCount)
         c.removeMediaItems(0, cur)
         c.addMediaItems(0, before)
         c.addMediaItems(after)
-        if (order != null) {
-            val ids = before.map { it.mediaId } + c.currentMediaItem?.mediaId + after.map { it.mediaId }
-            c.sendCustomCommand(SHUFFLE_ORDER, Bundle().apply {
-                putIntArray("order", order.toIntArray())
-                putInt("ids", ids.hashCode())
-            })
-            // Until the player's order arrives the controller has the queue in queue order: a quick next tap
-            // would take that for the play order and unshuffle the queue, and the rows would jump there and back.
-            movedOrder = ids.filterNotNull() to order
-            if (queueIds == movedOrder?.first) playOrder = order
-        }
-        // A new shuffle order with the current track first; added tracks would otherwise go in order.
-        else if (c.shuffleModeEnabled) { c.shuffleModeEnabled = false; c.shuffleModeEnabled = true }
     }
 
     /**
@@ -472,7 +431,6 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         return kept.flatMap { (groups[it]?.removeFirstOrNull() ?: emptyList()) + it } + group
     }
 
-    /** With shuffle on, the moved track plays right after the track above it at [to], see [moveInOrder]. */
     fun moveInQueue(from: Int, to: Int) {
         val id = queueIds.getOrNull(from) ?: return
         queueIds = queueIds.toMutableList().apply { add(to, removeAt(from)) }
@@ -489,10 +447,6 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             in from + 1..to -> currentIndex - 1
             in to until from -> currentIndex + 1
             else -> currentIndex
-        }
-        if (shuffle && playOrder.size == queueIds.size) {
-            playOrder = moveInOrder(playOrder, from, to)
-            movedOrder = queueIds to playOrder
         }
         controller?.moveMediaItem(from, to)
     }

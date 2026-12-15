@@ -55,6 +55,8 @@ class Prefs(context: Context) {
     // Playback
     val prefetchCount = Num("prefetchCount", 3)
     val restoreQueue = Bool("restoreQueue", true)
+    /** The queue was shuffled: it is kept in play order, see PlaybackService.setShuffle. */
+    val shuffle = Bool("shuffle", false)
     val undoReplace = Bool("undoReplace", false)
     /** A [LikeFilter] name. */
     val queueFilter = Str("queueFilter", "All")
