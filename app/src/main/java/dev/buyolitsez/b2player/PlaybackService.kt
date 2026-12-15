@@ -21,6 +21,7 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.Renderer
@@ -92,6 +93,13 @@ class PlaybackService : MediaSessionService() {
                 }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             )
             .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory, extractorsFactory).setLoadErrorHandlingPolicy(NetworkPatience))
+            // The current track loads on to its end, not only 50 s ahead, so a network lost for minutes doesn't stop it.
+            // The limit is the memory it takes, where it is held: about 10 minutes of CD-quality FLAC.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 60 * 60_000, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                    .setTargetBufferBytes(BUFFER).setPrioritizeTimeOverSizeThresholds(false).build()
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true,
             )
@@ -409,8 +417,7 @@ class PlaybackService : MediaSessionService() {
             if (i == C.INDEX_UNSET) break
             val item = player.getMediaItemAt(i)
             val uri = item.localConfiguration?.uri?.takeIf { it.scheme == "b2" } ?: continue
-            // The next track whole; later ones only their first minute or so, enough to start at once.
-            specs.add(prefetchSpec(uri, track(item)).let { if (n == 0) it else it.subrange(0, minOf(it.length.takeIf { l -> l > 0 } ?: HEAD, HEAD)) })
+            specs.add(prefetchSpec(uri, track(item)))
         }
         val writers = specs.distinct().map { spec -> CacheWriter(app.cachedB2Factory.createDataSource(), spec, null, null) }
         prefetching = writers
@@ -434,7 +441,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private companion object {
-        const val HEAD = 8L shl 20
+        const val BUFFER = 64 shl 20
         val LIKE = SessionCommand("dev.buyolitsez.b2player.LIKE", Bundle.EMPTY)
     }
 
