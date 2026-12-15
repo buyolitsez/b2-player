@@ -62,7 +62,7 @@ class PlaybackService : MediaSessionService() {
     private val main = Handler(Looper.getMainLooper())
     private val app get() = application as App
     private val prefetchExecutor = Executors.newSingleThreadExecutor()
-    private var prefetching = listOf<CacheWriter>()
+    @Volatile private var prefetching = listOf<CacheWriter>()
     private var saveJob: Job? = null
     private var lastId: String? = null
 
@@ -94,7 +94,7 @@ class PlaybackService : MediaSessionService() {
             )
             .setMediaSourceFactory(DefaultMediaSourceFactory(app.dataSourceFactory, extractorsFactory).setLoadErrorHandlingPolicy(NetworkPatience))
             // The current track loads on to its end, not only 50 s ahead, so a network lost for minutes doesn't stop it.
-            // The limit is the memory it takes, where it is held: about 10 minutes of CD-quality FLAC.
+            // The limit is the memory it takes, where it is held: about 8 minutes of CD-quality FLAC.
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, 60 * 60_000, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
@@ -419,9 +419,18 @@ class PlaybackService : MediaSessionService() {
             val uri = item.localConfiguration?.uri?.takeIf { it.scheme == "b2" } ?: continue
             specs.add(prefetchSpec(uri, track(item)))
         }
-        val writers = specs.distinct().map { spec -> CacheWriter(app.cachedB2Factory.createDataSource(), spec, null, null) }
-        prefetching = writers
-        if (writers.isNotEmpty()) prefetchExecutor.execute { writers.forEach { runCatching { it.cache() } } }
+        val writers = specs.distinct().associateWith { spec -> CacheWriter(app.cachedB2Factory.createDataSource(), spec, null, null) }
+        prefetching = writers.values.toList()
+        // A failed track is tried again a few times, from where it stopped: else it stays unloaded until the track changes.
+        if (writers.isNotEmpty()) prefetchExecutor.execute {
+            for ((spec, w) in writers) for (attempt in 1..3) {
+                if (w !in prefetching) return@execute
+                val error = runCatching { w.cache() }.exceptionOrNull() ?: break
+                if (w !in prefetching) return@execute
+                AppLog.w("player", "Preload of ${spec.uri.lastPathSegment} failed, attempt $attempt", error)
+                Thread.sleep(5000)
+            }
+        }
     }
 
     /**
@@ -441,7 +450,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private companion object {
-        const val BUFFER = 64 shl 20
+        const val BUFFER = 48 shl 20
         val LIKE = SessionCommand("dev.buyolitsez.b2player.LIKE", Bundle.EMPTY)
     }
 
@@ -478,7 +487,7 @@ class PlaybackService : MediaSessionService() {
         listenJob?.cancel()
         likeJob?.cancel()
         app.audioFx.release()
-        prefetching.forEach { it.cancel() }
+        prefetching.forEach { it.cancel() }; prefetching = emptyList()
         prefetchExecutor.shutdown()
         session?.run { player.release(); release() }
         session = null
