@@ -181,7 +181,7 @@ APK works there through the image's ARM translation, so it is fine for checking 
 
 ```bash
 # once: SDK in ~/Android/Sdk, then
-sdkmanager platform-tools emulator "platforms;android-36" "build-tools;36.0.0" \
+sdkmanager platform-tools emulator "platforms;android-37.2" "build-tools;37.0.0" \
   "system-images;android-34;google_apis;x86_64"
 avdmanager create avd -n b2test -k "system-images;android-34;google_apis;x86_64" -d pixel_6
 
