@@ -142,8 +142,7 @@ class Assistant(private val ui: Ui) {
     fun moreRadio(ahead: Int = RADIO_AHEAD) {
         val cat = ui.app.catalog.value ?: return
         if (!radio || radioBusy) return
-        val order = ui.playOrder.takeIf { it.size == ui.queueIds.size } ?: ui.queueIds.indices.toList()
-        if (order.size - 1 - order.indexOf(ui.currentIndex) > ahead) return
+        if (ui.queueIds.size - 1 - ui.currentIndex > ahead) return
         radioBusy = true
         chat.apiKey = apiKey
         val liked = when (ui.queueFilter) { LikeFilter.All -> null; LikeFilter.Liked -> true; LikeFilter.NotLiked -> false }

@@ -1,7 +1,6 @@
 package dev.buyolitsez.b2player
 
 import android.content.Context
-import androidx.media3.common.C
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -152,7 +151,7 @@ class Remote(private val ui: Ui) {
         handoff = h.takeIf { live != null }
         shownIndex = index
         AppLog.d("ui", "Take over ${ids.size} tracks from ${h.device} at $index${if (live != null) ", playing" else ""}")
-        if (!c.shuffleModeEnabled && ids == ui.queueIds) {
+        if (ids == ui.queueIds) {
             takenIds = ids
             // While it plays the position moves on by itself here, so only a new track needs a seek.
             if (c.currentMediaItemIndex != index || live == null && abs(c.currentPosition - pos) > 1000) c.seekTo(index, pos)
@@ -299,26 +298,10 @@ class Remote(private val ui: Ui) {
     private var takenIds: List<String>? = null
 }
 
-/** The current track and the ones after it in play order, for the other device to continue. */
-fun Player.upcomingIds(): List<String> {
-    val tl = currentTimeline
-    val ids = ArrayList<String>()
-    var i = currentMediaItemIndex
-    while (i != C.INDEX_UNSET && ids.size < Handoffs.QUEUE_MAX) {
-        ids.add(getMediaItemAt(i).mediaId)
-        i = tl.getNextWindowIndex(i, Player.REPEAT_MODE_OFF, shuffleModeEnabled)
-    }
-    return ids
-}
+/** The current track and the ones after it, for the other device to continue. */
+fun Player.upcomingIds(): List<String> =
+    (currentMediaItemIndex until minOf(mediaItemCount, currentMediaItemIndex + Handoffs.QUEUE_MAX)).map { getMediaItemAt(it).mediaId }
 
-/** The tracks before the current one in play order, oldest first. */
-fun Player.playedIds(): List<String> {
-    val tl = currentTimeline
-    val ids = ArrayList<String>()
-    var i = if (tl.isEmpty) C.INDEX_UNSET else tl.getPreviousWindowIndex(currentMediaItemIndex, Player.REPEAT_MODE_OFF, shuffleModeEnabled)
-    while (i != C.INDEX_UNSET && ids.size < Handoffs.PAST_MAX) {
-        ids.add(getMediaItemAt(i).mediaId)
-        i = tl.getPreviousWindowIndex(i, Player.REPEAT_MODE_OFF, shuffleModeEnabled)
-    }
-    return ids.asReversed()
-}
+/** The tracks before the current one, oldest first. */
+fun Player.playedIds(): List<String> =
+    (maxOf(0, currentMediaItemIndex - Handoffs.PAST_MAX) until currentMediaItemIndex).map { getMediaItemAt(it).mediaId }
