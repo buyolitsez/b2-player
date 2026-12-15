@@ -149,10 +149,10 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 var last = 0L
                 while (true) {
-                    if (System.currentTimeMillis() >= ui.nextHandoffCheck(last)) {
+                    if (System.currentTimeMillis() >= ui.remote.nextCheck(last)) {
                         last = System.currentTimeMillis()
                         runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }
-                            .onSuccess { h -> h?.let(ui::takeOver) }.onFailure { AppLog.w("handoff", "Now playing fetch failed", it) }
+                            .onSuccess { h -> h?.let(ui.remote::takeOver) }.onFailure { AppLog.w("handoff", "Now playing fetch failed", it) }
                     }
                     delay(1000)
                 }
@@ -253,7 +253,7 @@ private val tabIcons: Map<Tab, ImageVector> = mapOf(
 @Composable
 fun Root(ui: Ui, importM3u: () -> Unit) {
     val cat by ui.app.catalog.collectAsState()
-    LaunchedEffect(ui.remote, ui.controller) { ui.followRemote() }
+    LaunchedEffect(ui.remote.handoff, ui.controller) { ui.remote.follow() }
     val stack = ui.stack()
     val screen = stack.last()
     val saved = rememberSaveableStateHolder()

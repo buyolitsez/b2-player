@@ -20,7 +20,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
-import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,6 +76,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     val covers get() = app.covers
     val assistant = Assistant(this)
     val addAlbums = AddAlbums(this)
+    /** Playback on the computers, see [Remote]. */
+    val remote = Remote(this)
     val snackbar = SnackbarHostState()
     val library get() = app.library
     val prefs get() = app.prefs
@@ -182,13 +183,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
         if (queueChanged) queueIds = (0 until p.mediaItemCount).map { p.getMediaItemAt(it).mediaId }
         playing = p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING)
-        if (playing) pausedOn = null
-        // Played here some other way than [resume] (the notification, say), or moved off the other device's track.
-        if (playing && queueIds == takenIds) remoteAt()?.let { (i, pos) -> p.seekTo(i, pos) }
-        // A skip here while a computer plays: it plays that track there.
-        val r = remote
-        if (!playing && r != null && queueIds == takenIds && currentIndex != remoteIndex) send(r.device, p, p.currentPosition)
-        if (playing || queueIds == takenIds && currentIndex != remoteIndex) remote = null
+        remote.onSync(p)
         shuffle = p.shuffleModeEnabled
         repeat = p.repeatMode
         nextId = p.nextMediaItemIndex.takeIf { it >= 0 }?.let { p.getMediaItemAt(it).mediaId }
@@ -531,212 +526,14 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         restore(q, play = true)
     }
 
-    /**
-     * Takes over what the other device played, paused, so Play goes on from there: its queue with the tracks
-     * played before, the track and the position. A different queue here goes to the saved queues first,
-     * unless it came from the last take-over itself.
-     */
-    fun takeOver(h: Handoff) {
-        // The computer sent away from (Arch, when Mac was picked): its pause does not hide that the other one plays.
-        if (!h.playing && h.device == app.handoffs.stopping && h.device != active && System.currentTimeMillis() - app.handoffs.sentAt < 60_000) {
-            AppLog.d("handoff", "Ignored the pause of ${h.device}, which stopped for $active")
-            app.handoffs.taken(h)
-            return
-        }
-        if (h.device == sending) { sending = null; handoffNote = null }
-        if (h.playing) pausedOn = null
-        val c = controller ?: return
-        val byId = app.catalog.value?.byId ?: return
-        val t = byId[h.trackId] ?: return
-        if (playing) {
-            // Played on here from cmus a moment ago, and it wrote over that (its next track began): it is told again to stop.
-            if (h.playing && h.from != "phone" && h.device == app.handoffs.stopping && System.currentTimeMillis() - app.handoffs.sentAt < 30_000) {
-                app.handoffs.from = h.device
-                app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true)
-            }
-            // Sent from here to cmus, which plays now: the phone stops without writing over that.
-            if (h.from != "phone" || !h.playing) return
-            app.handoffs.quiet = true
-            c.pause()
-        }
-        app.handoffs.taken(h)
-        val past = h.past.filter { it in byId }
-        val ids = past + h.queue.filter { it in byId }
-        val live = remoteAt(h)
-        // Sent here from cmus a moment ago: plays on at once.
-        val play = h.to == "phone" && System.currentTimeMillis() - h.time < 10 * 60_000
-        if (play) app.handoffs.from = h.device
-        val (index, pos) = live ?: (past.size to h.positionNow((t.duration * 1000).toLong()))
-        remote = h.takeIf { live != null }
-        remoteIndex = index
-        AppLog.d("ui", "Take over ${ids.size} tracks from ${h.device} at $index${if (live != null) ", playing" else ""}")
-        if (!c.shuffleModeEnabled && ids == queueIds) {
-            takenIds = ids
-            // While it plays the position moves on by itself here, so only a new track needs a seek.
-            if (c.currentMediaItemIndex != index || live == null && abs(c.currentPosition - pos) > 1000) c.seekTo(index, pos)
-            if (play) c.play()
-            return
-        }
-        val taken = takenIds
-        takenIds = ids
-        if (queueIds != taken) snapshot()?.let { cur -> library.savedQueues = (listOf(cur) + library.savedQueues).take(10); version++ }
+    /** The queue another device played replaces the one here, which goes to the saved queues first when [keep]. */
+    fun playTaken(q: SavedQueue, play: Boolean, keep: Boolean) {
+        if (keep) snapshot()?.let { cur -> library.savedQueues = (listOf(cur) + library.savedQueues).take(10); version++ }
         filterJob?.cancel()
         prefs.queueFilter.set(LikeFilter.All.name)
         // The queue comes in the order it played there, so shuffle would only scramble it.
-        restore(SavedQueue("From ${h.device.replaceFirstChar(Char::uppercase)}", ids, index, pos), play = play, shuffle = false)
+        restore(q, play = play, shuffle = false)
     }
-
-    /**
-     * Plays on [device] ("phone", "mac" or "arch") from this spot, with this queue, like Spotify Connect. A computer
-     * plays it in cmus; the device that played before (the phone, or the computer shown playing) goes on until
-     * it does, then stops.
-     */
-    fun playOn(device: String) {
-        val c = controller ?: return
-        val r = remote
-        if (device == active) return
-        if (device == "phone") { pausedOn = null; sending = null; handoffNote = null; resume(c); return }
-        AppLog.d("ui", "Play on $device")
-        // from one computer to the other: the first stops once the second plays
-        if (r != null) app.handoffs.from = r.device
-        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), position(c), r != null || playing, to = device)
-        await(device, "Starting on ${device.replaceFirstChar(Char::uppercase)}…")
-    }
-
-    /**
-     * Play and pause as in Spotify Connect: while a computer plays, or was paused from here, they act there;
-     * else on this phone.
-     */
-    fun togglePlay(c: Player) {
-        val on = remote?.device ?: sending
-        val paused = pausedOn
-        when {
-            playing -> c.pause()
-            on != null -> send(on, c, position(c), "pause")
-            paused != null -> send(paused, c, c.currentPosition)
-            else -> resume(c)
-        }
-    }
-
-    /** A seek while a computer plays goes there too. */
-    fun seek(c: Player, positionMs: Long) {
-        c.seekTo(positionMs)
-        remote?.let { send(it.device, c, positionMs) }
-    }
-
-    /**
-     * Has cmus on [device] play this queue from this track and position, or pause. Written as not playing,
-     * so cmus starts at that very spot.
-     */
-    private fun send(device: String, c: Player, positionMs: Long, action: String? = null) {
-        AppLog.d("ui", "${action ?: "Play"} on $device")
-        remote = null
-        app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), positionMs, false, to = device, action = action)
-        if (action == "pause") { pausedOn = device; sending = null; handoffNote = null; return }
-        await(device, null)
-    }
-
-    /** Shows [note] until [device] writes that it plays, and says so if it doesn't in 30 s. */
-    private fun await(device: String, note: String?) {
-        pausedOn = null
-        sending = device
-        handoffNote = note
-        scope.launch {
-            delay(30_000)
-            if (sending != device) return@launch
-            sending = null
-            handoffNote = "${device.replaceFirstChar(Char::uppercase)} didn't answer. Is cmus open there?"
-            delay(10_000)
-            handoffNote = null
-        }
-    }
-
-    /** The computer asked to play, until it writes that it plays. */
-    var sending by mutableStateOf<String?>(null)
-        private set
-
-    /** The computer paused from here: Play goes on there, as Spotify keeps the device it played on. */
-    var pausedOn by mutableStateOf<String?>(null)
-        private set
-
-    /** Music plays here or on the computer Play and Pause act on: the button shows Pause. */
-    val soundOn get() = playing || remote != null || sending != null
-
-    /** Where Play, Pause, the skips and seeks act: a computer that plays, is about to or was paused from here, else "phone". */
-    val active get() = remote?.device ?: sending ?: pausedOn ?: "phone"
-
-    /** "Starting on Mac…" while [sending], then whether it failed. */
-    var handoffNote by mutableStateOf<String?>(null)
-
-    /**
-     * What the other device plays while this phone does not. The paused queue here shows its track, and the
-     * position moves on from what it wrote, into the next tracks too, so nothing waits for its next write.
-     */
-    var remote by mutableStateOf<Handoff?>(null)
-    /** The queue index [remote] was last shown at, to tell a skip here from its own moving on. */
-    private var remoteIndex = -1
-
-    /**
-     * Where the other device is now in the taken-over queue: the index and position. Null well past the end
-     * of the written track with nothing written since: it stopped without saying so (cmus quit while playing).
-     */
-    fun remoteAt(h: Handoff? = remote): Pair<Int, Long>? {
-        if (h == null || !h.playing) return null
-        val byId = app.catalog.value?.byId ?: return null
-        val queue = h.queue.mapNotNull { byId[it] }
-        if (queue.firstOrNull()?.id != h.trackId) return null
-        var pos = h.positionMs + (System.currentTimeMillis() - h.time).coerceAtLeast(0)
-        if (pos > queue[0].duration * 1000 + 30_000) return null
-        var i = h.past.count { it in byId }
-        for (t in queue) {
-            val d = (t.duration * 1000).toLong()
-            if (pos < d) return i to pos
-            pos -= d
-            i++
-        }
-        return null
-    }
-
-    /** The position to show: the other device's while it plays, else this player's. */
-    fun position(c: Player): Long = remoteAt()?.second ?: c.currentPosition
-
-    /** Keeps the paused queue on the other device's track while it plays; lets go when it stops. */
-    suspend fun followRemote() {
-        while (remote != null) {
-            val c = controller ?: return
-            val at = remoteAt()
-            if (at == null) { remote = null; return }
-            if (queueIds == takenIds && at.first != remoteIndex) { remoteIndex = at.first; c.seekTo(at.first, at.second) }
-            delay(250)
-        }
-    }
-
-    /** Play here, from where the other device has got to. */
-    fun resume(c: Player) {
-        if (queueIds == takenIds) remoteAt()?.let { (i, pos) -> c.seekTo(i, pos) }
-        // cmus stops once it sees the phone play
-        remote?.let { if (it.playing) app.handoffs.from = it.device }
-        remote = null
-        c.resume()
-    }
-
-    /**
-     * When to look at what the other device plays next: a moment after its track ends while it plays, so the
-     * next one shows at once, and at least every 10 s for a pause or a skip there; every 5 s while nothing plays, for a queue sent here from cmus,
-     * and once a minute while this phone plays.
-     */
-    fun nextHandoffCheck(last: Long): Long {
-        // sent to cmus or taken from it a moment ago: its answer shows at once
-        if (System.currentTimeMillis() - app.handoffs.sentAt < 30_000) return last + 1000
-        if (playing) return last + 60_000
-        val (i, pos) = remoteAt() ?: return last + 5_000
-        val t = queueIds.getOrNull(i)?.let { app.catalog.value?.byId?.get(it) } ?: return last + 10_000
-        val end = System.currentTimeMillis() + (t.duration * 1000).toLong() - pos + 2500
-        return if (end > last) minOf(end, last + 10_000) else last + 10_000
-    }
-
-    /** The queue of the last take-over, so cmus moving through albums does not fill the saved queues. */
-    private var takenIds: List<String>? = null
 
     fun renameSaved(i: Int, name: String) {
         library.savedQueues = library.savedQueues.toMutableList().apply { this[i] = this[i].copy(name = name) }
