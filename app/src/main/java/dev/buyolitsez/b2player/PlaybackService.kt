@@ -144,7 +144,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 // A file that is gone or can't be decoded: the queue goes on with the next track. Not for a lost
                 // network, which was waited for already, and not on and on through a queue where nothing plays.
-                else if (!isNetworkError(error) && player.hasNextMediaItem() && ++skipped <= 3) {
+                else if (!isNetworkError(error) && !busy(error.cause) && player.hasNextMediaItem() && ++skipped <= 3) {
                     player.seekToNextMediaItem(); player.prepare()
                 }
             }
@@ -488,13 +488,20 @@ val LITE = SessionCommand("dev.buyolitsez.b2player.LITE", Bundle.EMPTY)
 
 /**
  * A lost network is waited out for about ten minutes, a retry every 5 s, so playback goes on by itself when it is
- * back; ExoPlayer gives up after three tries. An answer from B2 (401, 404) fails at once: waiting doesn't change it.
+ * back; ExoPlayer gives up after three tries. So is a busy B2 ([busy]). Other answers from B2 (401, 404) fail at
+ * once: waiting doesn't change them.
  */
 @UnstableApi
 private object NetworkPatience : DefaultLoadErrorHandlingPolicy(120) {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
-        if (info.exception is HttpDataSource.InvalidResponseCodeException) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+        if (info.exception is HttpDataSource.InvalidResponseCodeException && !busy(info.exception)) C.TIME_UNSET
+        else super.getRetryDelayMsFor(info)
 }
+
+/** B2 answers 500 or 503 when it is busy, and asks to try again later; 408 and 429 pass the same way. */
+@UnstableApi
+private fun busy(e: Throwable?) = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+    ?.let { it >= 500 || it == 408 || it == 429 } == true
 
 /**
  * Replaces ExoPlayer's analytics, which nothing here listens to. It keeps the last event of each kind with the
