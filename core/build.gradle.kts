@@ -8,7 +8,7 @@ java {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
-    api("com.anthropic:anthropic-java:3.8.0")
-    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
+    api("com.anthropic:anthropic-java:3.22.0")
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
     testImplementation(kotlin("test-junit"))
 }

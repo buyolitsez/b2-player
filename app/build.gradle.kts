@@ -9,13 +9,12 @@ val ffmpegApeDir = layout.buildDirectory.dir("ffmpeg-ape")
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "dev.buyolitsez.b2player"
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "dev.buyolitsez.b2player"
         minSdk = 29
@@ -63,15 +62,15 @@ dependencies {
     implementation("androidx.media3:media3-datasource:$media3")
     implementation("androidx.media3:media3-database:$media3")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1") // ALAC and other codecs the phone lacks
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
-    implementation("sh.calvin.reorderable:reorderable:2.5.1")
-    implementation("androidx.palette:palette:1.0.0")
-    implementation("dev.chrisbanes.haze:haze-android:1.7.0") // blur behind the mini player and tabs
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation(platform("androidx.compose:compose-bom:2025.12.01"))
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
+    implementation("androidx.palette:palette:1.1.0")
+    implementation("dev.chrisbanes.haze:haze-android:1.7.3") // blur behind the mini player and tabs
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
-    implementation("com.google.guava:guava:33.3.1-android")
+    implementation("com.google.guava:guava:33.8.0-android")
     implementation(project(":core"))
 }
