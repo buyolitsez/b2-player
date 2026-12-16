@@ -365,8 +365,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
             }
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.Bottom) {
                 Text("Queue", Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
-                if (ids.isNotEmpty()) Text("${at + 1} of ${ids.size} · ${formatTime(left)} left", Modifier.padding(bottom = 6.dp),
-                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
+                if (ids.isNotEmpty()) QueueLeft(ui, at, ids.size, left)
             }
             Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LikeFilter.entries.forEach { f -> Pill(f.title, active = f == ui.queueFilter) { ui.setQueueFilter(f) } }
@@ -415,6 +414,16 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
         }
     }
     renaming?.let { i -> saved.getOrNull(i)?.let { s -> NameDialog("Rename queue", s.name, { renaming = null }) { ui.renameSaved(i, it.trim()) } } }
+}
+
+/** "3 of 10 · 41:07 left": [left] seconds from the start of the current track, going down as it plays. On its own, so only this line is redrawn every second. */
+@UnstableApi
+@Composable
+private fun QueueLeft(ui: Ui, at: Int, count: Int, left: Double) {
+    var pos by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(ui.controller, at) { while (true) { pos = ui.controller?.let { ui.remote.position(it) } ?: 0; delay(1000) } }
+    Text("${at + 1} of $count · ${formatTime((left - pos / 1000.0).coerceAtLeast(0.0))} left", Modifier.padding(bottom = 6.dp),
+        style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
 }
 
 /** When a queue was saved: "Today 18:40", "Yesterday 09:15", "Mon 8 Dec 21:03". */

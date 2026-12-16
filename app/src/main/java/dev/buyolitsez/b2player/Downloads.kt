@@ -118,6 +118,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         const val TAG = "download"
+        private const val AUTO = "download-liked"
+        /** Paths of the [AUTO] downloads enqueued since the app started, so [cancelAuto] takes their rings away. */
+        private val autoPaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private const val CHANNEL = "downloads"
         const val NOTIFICATION = 3
         const val FAILED = 4
@@ -141,11 +144,19 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             _progress.update { it - tracks.map { t -> t.path }.toSet() }
         }
 
+        /** Drops the downloads that likes started and that still run or wait: "Download liked tracks" was turned off. */
+        fun cancelAuto(context: Context) {
+            WorkManager.getInstance(context).cancelAllWorkByTag(AUTO)
+            _progress.update { it - autoPaths }
+            autoPaths.clear()
+        }
+
         /**
          * [wifiOnly] is for automatic downloads (liked tracks); manual ones use any network. Tracks the player has
-         * cached whole are copied from the cache, so these need no network at all.
+         * cached whole are copied from the cache, so these need no network at all. [auto] marks the downloads of
+         * liked tracks, for [cancelAuto].
          */
-        fun enqueue(context: Context, name: String, title: String, tracks: List<Track>, wifiOnly: Boolean = false) {
+        fun enqueue(context: Context, name: String, title: String, tracks: List<Track>, wifiOnly: Boolean = false, auto: Boolean = false) {
             val library = (context.applicationContext as App).library
             val network = when {
                 tracks.all { library.isCached(it) } -> NetworkType.NOT_REQUIRED
@@ -166,12 +177,14 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                     .setInputData(workDataOf("paths" to part.toTypedArray(), "title" to title, "first" to first, "all" to paths.size))
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
                     .addTag(TAG)
+                    .apply { if (auto) addTag(AUTO) }
                     .build()
                     .also { first += part.size }
             }
             reqs.drop(1).fold(WorkManager.getInstance(context).beginUniqueWork("dl:$name", ExistingWorkPolicy.KEEP, reqs[0])) { c, r -> c.then(r) }.enqueue()
             // The buttons turn into rings right away, also while the work waits for a network.
             _progress.update { m -> m + tracks.map { it.path }.filter { it !in m }.associateWith { 0f } }
+            if (auto) autoPaths += paths
         }
     }
 }
