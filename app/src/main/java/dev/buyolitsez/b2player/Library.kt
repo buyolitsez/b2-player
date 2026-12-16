@@ -101,8 +101,14 @@ private fun readAlbum(r: android.util.JsonReader): Album {
     return album
 }
 
-/** [name] says where the queue came from (an album, a playlist, a search); [time] is when it was saved, 0 for older ones. */
-data class SavedQueue(val name: String, val ids: List<String>, val index: Int, val positionMs: Long, val time: Long = 0)
+/**
+ * A queue and the spot in it. [name] says where it came from (an album, a playlist, a search); [time] is when it last played.
+ * As a session (see [Sessions]): [session] is when it was started, [source] what it can be built from again ("album:<id>",
+ * "playlist:<id>", "liked" or "library", else empty), [shuffle] whether it was shuffled, [device] where it last played, and
+ * [total] how long the queue was, when [ids] keeps only a part of it.
+ */
+data class SavedQueue(val name: String, val ids: List<String>, val index: Int, val positionMs: Long, val time: Long = 0,
+                      val session: Long = 0, val source: String = "", val shuffle: Boolean = false, val device: String = "", val total: Int = ids.size)
 
 /** Likes (synced to state/likes.json in the bucket), offline files, cache state and saved queues. */
 @UnstableApi
@@ -250,7 +256,6 @@ class Library(private val context: Context, private val cache: Cache, private va
                 e.apply()
             }
         }
-        savedQueues = savedQueues.map { q -> q.copy(ids = q.ids.map(moved)) }
         currentQueue?.let { q -> currentQueue = q.copy(ids = q.ids.map(moved)) }
         synchronized(this) {
             for ((old, new) in pairs) {
@@ -345,10 +350,10 @@ class Library(private val context: Context, private val cache: Cache, private va
         return SavedQueue(o.optString("name"), (0 until ids.length()).map { ids.getString(it) }, o.getInt("index"), o.getLong("pos"), o.optLong("time"))
     }
 
-    /** Queues saved with "Save queue for later". */
-    var savedQueues: List<SavedQueue>
-        get() = JSONArray(prefs.getString("savedQueues", "[]")).let { a -> (0 until a.length()).map { queueFrom(a.getJSONObject(it)) } }
-        set(list) = prefs.edit().putString("savedQueues", JSONArray(list.map { queueJson(it) }).toString()).apply()
+    /** Queues saved with "Save for later" before Recently played took its place; they go into it once, see [Sessions]. */
+    fun savedQueues(): List<SavedQueue> =
+        JSONArray(prefs.getString("savedQueues", "[]")).let { a -> (0 until a.length()).map { queueFrom(a.getJSONObject(it)) } }
+    fun dropSavedQueues() = prefs.edit().remove("savedQueues").apply()
 
     /** The live queue, so it survives restarts. */
     /**
@@ -377,6 +382,14 @@ class Library(private val context: Context, private val cache: Cache, private va
         get() = sourcePrefs.getString("name", "").orEmpty()
         set(name) = sourcePrefs.edit().putString("name", name).apply()
     private var source: List<String>? = null
+
+    /** The session the queue belongs to, see [SavedQueue]: when it was started, and what it can be built from again. */
+    var sessionId: Long
+        get() = sourcePrefs.getLong("session", 0)
+        set(v) = sourcePrefs.edit().putLong("session", v).apply()
+    var sessionSource: String
+        get() = sourcePrefs.getString("sessionSource", "").orEmpty()
+        set(v) = sourcePrefs.edit().putString("sessionSource", v).apply()
 
     // ---------- media items ----------
 

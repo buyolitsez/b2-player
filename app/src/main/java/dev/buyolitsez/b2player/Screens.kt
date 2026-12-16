@@ -407,11 +407,12 @@ fun SearchTab(ui: Ui, cat: Catalog) {
  * Download, add to playlist and a menu on the left, shuffle and a large play button on the right.
  * [count] shows the number of tracks; [menu] adds rows to the menu after "Play next" and "Add to queue".
  * With [order] the menu also picks how the screen sorts its tracks, offering the orders that change something in [tracks].
+ * [source] is what the queue can be built from again, see [SavedQueue].
  */
 @UnstableApi
 @Composable
 fun PlayButtons(
-    ui: Ui, key: String, title: String, tracks: List<Track>, count: Boolean = false, order: TrackListOrder? = null,
+    ui: Ui, key: String, title: String, tracks: List<Track>, count: Boolean = false, order: TrackListOrder? = null, source: String = "",
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
     val dl = downloadProgress(ui, tracks)
@@ -463,9 +464,9 @@ fun PlayButtons(
         }
         if (count) Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         Spacer(Modifier.weight(1f))
-        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp) { ui.play(tracks, shuffled = true, name = title) }
+        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp) { ui.play(tracks, shuffled = true, name = title, source = source) }
         Box(
-            Modifier.padding(start = 4.dp).size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(tracks, name = title) },
+            Modifier.padding(start = 4.dp).size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(tracks, name = title, source = source) },
             Alignment.Center,
         ) { Icon(Icons.Default.PlayArrow, "Play", Modifier.size(30.dp), tint = Color.Black) }
     }
@@ -494,13 +495,13 @@ fun AlbumScreen(ui: Ui, a: Album) {
                     )
                     RatingPicker(ui.rating(a)) { ui.setRating(a, it) }
                 }
-                Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, menu = { close ->
+                Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, source = "album:${a.id}", menu = { close ->
                     DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(a.title, a.tracks, true) },
                         leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
                 }) }
             }
         }
-        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i, name = a.title) }) }
+        itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i, name = a.title, source = "album:${a.id}") }) }
     }
 }
 
@@ -625,7 +626,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                 Column {
                     ScreenTitle(p.name, "${counted.size} tracks · ${formatTime(counted.sumOf { it.duration })}")
                     Box(Modifier.padding(horizontal = 12.dp)) {
-                        PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, menu = { close ->
+                        PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, source = "playlist:$id", menu = { close ->
                             DropdownMenuItem({ Text("Rename") }, { close(); renaming = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                             DropdownMenuItem({ Text("Delete") }, { close(); confirmDelete = true }, leadingIcon = { Icon(Icons.Default.Delete, null) })
                         })
@@ -636,7 +637,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                 val t = tracks[i]
                 ReorderableItem(reorder, key = keys[i], enabled = drag) {
                     TrackRow(
-                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name) },
+                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = "playlist:$id") },
                         // Long press on the row selects it, so only the handle drags.
                         dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
                         onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
@@ -690,10 +691,10 @@ fun LikedScreen(ui: Ui, cat: Catalog) {
             item {
                 ScreenTitle("Liked", "${liked.size} tracks")
                 Box(Modifier.padding(horizontal = 12.dp)) {
-                    PlayButtons(ui, "liked", "Liked", liked, order = order)
+                    PlayButtons(ui, "liked", "Liked", liked, order = order, source = "liked")
                 }
             }
-            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked") }) }
+            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked", source = "liked") }) }
         }
     }
 }

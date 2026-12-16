@@ -35,7 +35,7 @@ import javax.net.ssl.SSLException
 enum class Tab(val title: String) { Library("Library"), Playlists("Playlists"), Search("Search") }
 
 /** What the Library tab lists. */
-enum class LibrarySection { Tracks, Albums, Artists, Genres, Folders }
+enum class LibrarySection { Recent, Tracks, Albums, Artists, Genres, Folders }
 
 /** Which tracks the queue (see [Ui.setQueueFilter]) and the library (see [Ui.libraryFilter]) keep. */
 enum class LikeFilter(val title: String) { All("All"), Liked("Liked"), NotLiked("Not liked") }
@@ -258,25 +258,36 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     // ---------- queue ----------
 
+    /** The queue as a session for Recently played: where it plays now, here or on the computer that plays it. */
     private fun snapshot(): SavedQueue? {
         val c = controller ?: return null
         if (c.mediaItemCount == 0) return null
+        val (index, pos) = remote.at() ?: (c.currentMediaItemIndex to c.currentPosition)
         return SavedQueue(library.queueName.ifEmpty { queueName(queueIds.mapNotNull { app.catalog.value?.byId?.get(it) }) },
-            queueIds, c.currentMediaItemIndex, c.currentPosition, System.currentTimeMillis())
+            queueIds, index, pos, System.currentTimeMillis(), library.sessionId, library.sessionSource, shuffle, remote.active)
     }
 
-    private fun restore(q: SavedQueue, play: Boolean, shuffle: Boolean? = null) = scope.launch {
-        val c = controller ?: return@launch
-        val cat = app.catalog.value ?: return@launch
+    /** Sets the queue to [q] and its session, without playing; false when none of its tracks are left. */
+    private suspend fun load(q: SavedQueue, shuffle: Boolean?): Boolean {
+        val c = controller ?: return false
+        val cat = app.catalog.value ?: return false
         val items = withContext(Dispatchers.IO) { library.mediaItems(q.ids.mapNotNull { cat.byId[it] }) }
-        if (items.isEmpty() || controller !== c) return@launch
+        if (items.isEmpty() || controller !== c) return false
         assistant.stopRadio()
         library.queueSource = q.ids
         library.queueName = q.name
+        library.sessionId = q.session
+        library.sessionSource = q.source
         if (shuffle != null) prefs.shuffle.set(shuffle)
-        c.setMediaItems(items, q.index.coerceIn(0, items.size - 1), q.positionMs)
-        c.playWhenReady = play
+        // tracks deleted since are dropped, so the index may point elsewhere: find the current one by id
+        val at = q.ids.getOrNull(q.index)?.let { id -> items.indexOfFirst { it.mediaId == id } } ?: -1
+        c.setMediaItems(items, at.coerceAtLeast(0), if (at >= 0) q.positionMs else 0)
         c.prepare()
+        return true
+    }
+
+    private fun restore(q: SavedQueue, play: Boolean, shuffle: Boolean? = null) = scope.launch {
+        if (load(q, shuffle)) controller?.playWhenReady = play
     }
 
     /** The queue before the last replacement and whether it was shuffled, for [restoreReplaced]. */
@@ -294,9 +305,11 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     /**
      * Replaces the queue; the old one can be brought back from the snackbar. [index] is the tapped
      * track; without it the queue starts at the top. A new queue drops the queue filter. [name] names the queue
-     * in the saved queues: the album, playlist or search it was started from.
+     * in Recently played: the album, playlist or search it was started from; [source] is what it can be built from again,
+     * see [SavedQueue]. It is a new session: the one before goes to Recently played. It plays where music plays now.
      */
-    fun play(tracks: List<Track>, index: Int = -1, shuffled: Boolean = false, positionMs: Long = 0, name: String = queueName(tracks)) = scope.launch {
+    fun play(tracks: List<Track>, index: Int = -1, shuffled: Boolean = false, positionMs: Long = 0, name: String = queueName(tracks),
+             source: String = "") = scope.launch {
         val c = controller ?: return@launch
         if (tracks.isEmpty()) return@launch
         filterJob?.cancel()
@@ -315,6 +328,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         if (controller !== c) return@launch
         library.queueSource = tracks.map { it.id }
         library.queueName = name
+        library.sessionId = System.currentTimeMillis()
+        library.sessionSource = source
         // Shuffle starts on a downloaded track when there is one: it sounds at once, also on a bad network.
         // The rest follow in random order: the queue is kept in play order.
         val queue = if (!shuffled) items else {
@@ -322,7 +337,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             listOf(items[first]) + (items.indices - first).shuffled().map { items[it] }
         }
         c.setMediaItems(queue, if (shuffled) 0 else start, if (shuffled) 0 else positionMs)
-        c.prepare(); c.play()
+        c.prepare()
+        remote.start(c)
+        before?.let(::archive)
         if (before != null && before.ids != tracks.map { it.id }) {
             replaced = before to wasShuffled
             if (prefs.undoReplace.value) scope.launch {
@@ -465,38 +482,71 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
     }
 
-    fun putQueueAside() {
-        val q = snapshot() ?: return
-        library.savedQueues = listOf(q) + library.savedQueues.take(9)
-        version++
+    /** Recently played, without the current session, see [Sessions]; loaded by [loadRecent]. */
+    var recent by mutableStateOf(listOf<SavedQueue>())
+        private set
+    val recentShown get() = recent.filter { it.session != library.sessionId && (library.sessionSource.isEmpty() || it.source != library.sessionSource) }
+
+    fun loadRecent() = scope.launch {
+        runCatching { withContext(Dispatchers.IO) { app.sessions.load() } }
+            .onSuccess { recent = it }.onFailure { AppLog.w("sessions", "Recently played load failed", it) }
     }
 
-    fun resumeSaved(i: Int) {
-        val list = library.savedQueues.toMutableList()
-        val q = list.removeAt(i)
-        snapshot()?.let { list.add(0, it) }
-        library.savedQueues = list.take(10)
-        version++
-        restore(q, play = true)
+    private fun archive(q: SavedQueue) = app.sessions.archive(q) { list -> scope.launch { recent = list } }
+
+    fun removeRecent(q: SavedQueue) {
+        recent = recent - q
+        app.sessions.remove(q) { list -> scope.launch { recent = list } }
     }
 
-    /** The queue another device played replaces the one here, which goes to the saved queues first when [keep]. */
-    fun playTaken(q: SavedQueue, play: Boolean, keep: Boolean) {
-        if (keep) snapshot()?.let { cur -> library.savedQueues = (listOf(cur) + library.savedQueues).take(10); version++ }
+    /**
+     * Goes on with a session from Recently played where it stopped, on the device music plays on now; the current one
+     * takes its place there. A big queue kept only in part is built again from its album, playlist or library, a shuffled
+     * one with the tracks it played in the same order. [fromStart] plays it anew instead, shuffled again if it was.
+     */
+    fun resumeRecent(q: SavedQueue, fromStart: Boolean = false) {
+        val cat = app.catalog.value ?: return
+        val all = sourceTracks(q.source, cat)
+        if (fromStart) { play(all ?: q.ids.mapNotNull { cat.byId[it] }, shuffled = q.shuffle, name = q.name, source = q.source); return }
+        val full = when {
+            all == null || q.total <= q.ids.size -> q
+            q.shuffle -> q.ids.toSet().let { known -> q.copy(ids = q.ids + all.map { it.id }.filter { it !in known }.shuffled()) }
+            else -> all.map { it.id }.let { ids -> ids.indexOf(q.ids[q.index]).takeIf { it >= 0 }?.let { q.copy(ids = ids, index = it) } ?: q }
+        }
+        scope.launch {
+            val c = controller ?: return@launch
+            val before = snapshot()
+            filterJob?.cancel()
+            prefs.queueFilter.set(LikeFilter.All.name)
+            AppLog.d("ui", "Resume ${q.name} (${full.ids.size} tracks) at ${full.index}")
+            if (!load(full, q.shuffle)) return@launch
+            remote.start(c)
+            if (before != null && before.session != q.session) archive(before)
+        }
+    }
+
+    /** The tracks a session's [SavedQueue.source] names, or null. */
+    private fun sourceTracks(source: String, cat: Catalog): List<Track>? = when {
+        source.startsWith("album:") -> cat.albums.find { it.id == source.removePrefix("album:") }?.tracks
+        source.startsWith("playlist:") -> app.playlists.get(source.removePrefix("playlist:"))?.trackIds?.mapNotNull { cat.byId[it] }
+        source == "liked" -> cat.tracks.filter { library.isLiked(it) }
+        source == "library" -> cat.tracks
+        else -> null
+    }?.takeIf { it.isNotEmpty() }
+
+    /** The queue another device played replaces the one here, with its session. */
+    fun playTaken(q: SavedQueue, play: Boolean) {
         filterJob?.cancel()
         prefs.queueFilter.set(LikeFilter.All.name)
-        // The queue comes in the order it played there, so shuffle would only scramble it.
-        restore(q, play = play, shuffle = false)
+        // The queue comes in the order it played there; shuffle is only a mark on it.
+        restore(q, play = play, shuffle = q.shuffle)
     }
 
-    fun renameSaved(i: Int, name: String) {
-        library.savedQueues = library.savedQueues.toMutableList().apply { this[i] = this[i].copy(name = name) }
-        version++
-    }
-
-    fun deleteSaved(i: Int) {
-        library.savedQueues = library.savedQueues.toMutableList().apply { removeAt(i) }
-        version++
+    /** The same queue played on another device as a new session there (the album started again): the session here follows. */
+    fun takeSession(q: SavedQueue) {
+        library.queueName = q.name
+        library.sessionId = q.session
+        library.sessionSource = q.source
     }
 
     // ---------- likes and downloads ----------

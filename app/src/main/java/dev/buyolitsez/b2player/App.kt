@@ -122,6 +122,7 @@ class App : Application() {
     lateinit var ratings: Ratings
     lateinit var history: History
     lateinit var handoffs: Handoffs
+    lateinit var sessions: Sessions
     lateinit var lastFm: LastFm
     lateinit var audioFx: AudioFx
     lateinit var lyrics: LyricsRepo
@@ -326,6 +327,7 @@ class App : Application() {
         ratings = Ratings(this)
         history = History(this)
         handoffs = Handoffs(this)
+        sessions = Sessions(this)
         lastFm = LastFm(this)
         audioFx = AudioFx(this)
         lyrics = LyricsRepo(this)

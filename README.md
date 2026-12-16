@@ -26,7 +26,8 @@ prepared in advance by a script on the computer that holds the library.
   state/playlists.json     playlists
   state/ratings.json       album ratings 1-10 (from the listening diary, and set in the app or cmus)
   state/history.tsv        listening history: time, track id and device (phone, mac, arch; none on old lines)
-  state/now-playing.json   the shared queue: played tracks, current track, the rest and the position, from the phone or cmus
+  state/now-playing.json   the session playing now: played tracks, current track, the rest and the position, from the phone or cmus
+  state/sessions.json      Recently played: the last 50 sessions before it, same shape
   state/tags.json          tag edits made on the phone, not yet written to files
   logs/<date>.log          phone log after errors
 ```
@@ -118,7 +119,13 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
   before (up to 100), the current one, the ones after it (up to 200, in play order) and the position to
   `state/now-playing.json` (cmus does the same with `contrib/cmus-b2-now` in the cmus fork). When cmus played
   after the phone and the phone is not playing, the app takes that queue over, paused at that track and
-  position, with shuffle off; Play goes on from there. A different queue the phone had goes to the saved queues.
+  position; Play goes on from there.
+- One session across devices: the queue in `now-playing.json` is the one thing that plays, the devices only pick
+  where it sounds. Play on any of them goes on with it however long ago it paused; a new album, playlist or track
+  started on the phone plays where music plays now (the computer that plays, else the phone), one started in cmus
+  stops the device that played. A new start ends the session: it goes to `state/sessions.json`, Library → Recent,
+  with its name, the device and where it stopped. A tap goes on from there; a queue longer than the 1000 tracks kept
+  (the shuffled library) is built again from its album, playlist, likes or library.
 
 - Playlists, `.m3u` import (e.g. from Musicolet): tracks are matched by file name and folder, then by `#EXTINF` "artist - title".
 - A play counts after half the track or 4 minutes (tracks shorter than 30 s don't count); the same rule applies
