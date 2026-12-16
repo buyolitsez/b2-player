@@ -31,12 +31,15 @@ if [ ${#only[@]} -eq 0 ] && restic_running; then
   exit 1
 fi
 
-common=(--fast-list --transfers 8 --checkers 16 --exclude ".DS_Store" --exclude "._*" --exclude "*.parts" --progress)
+common=(--transfers 8 --checkers 16 --progress)
 
 if [ ${#only[@]} -eq 0 ]; then
-  rclone copy "$MUSIC" "$REMOTE/music" "${common[@]}" ${flags[@]+"${flags[@]}"}
+  rclone copy "$MUSIC" "$REMOTE/music" --fast-list --exclude ".DS_Store" --exclude "._*" --exclude "*.parts" \
+    "${common[@]}" ${flags[@]+"${flags[@]}"}
 else
-  for d in "${only[@]}"; do
-    rclone copy "$MUSIC/$d" "$REMOTE/music/$d" "${common[@]}" ${flags[@]+"${flags[@]}"}
-  done
+  # one rclone for all the folders: 8 files at a time across albums, and a slow file does not hold up the next album;
+  # the list takes the place of the excludes above (rclone allows no other filters with it)
+  list="$(mktemp)"; trap 'rm -f "$list"' EXIT
+  (cd "$MUSIC" && find "${only[@]}" -type f ! -name .DS_Store ! -name "._*" ! -name "*.parts") > "$list"
+  rclone copy "$MUSIC" "$REMOTE/music" --files-from-raw "$list" "${common[@]}" ${flags[@]+"${flags[@]}"}
 fi
