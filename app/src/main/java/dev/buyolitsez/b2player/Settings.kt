@@ -81,6 +81,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
         SettingSwitch("Download liked tracks", "Liking a track downloads it", p.autoDownloadLiked.value) {
             p.autoDownloadLiked.set(it)
             if (!it) DownloadWorker.cancelAuto(ui.context)
+            else ui.app.scope.launch(Dispatchers.IO) { runCatching { ui.app.downloadMissingLiked() }.onFailure { AppLog.w("download", "Liked downloads check failed", it) } }
         }
         SettingSwitch("…only on Wi-Fi", "Automatic downloads wait for an unmetered network", p.autoWifiOnly, enabled = p.autoDownloadLiked.value)
         SettingSwitch("Remove download when unliked", "Unliking deletes the copy on the phone", p.deleteOnUnlike)
