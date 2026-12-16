@@ -324,10 +324,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
         ui.moveInQueue(a, b)
     }
     val at = ui.currentIndex.coerceAtLeast(0)
-    val saved = remember(ui.version) { ui.library.savedQueues }
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
-    var showSaved by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<Int?>(null) }
+    var showRecent by remember { mutableStateOf(false) }
     var searchTaps by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
     var q by rememberSaveable { mutableStateOf("") }
@@ -337,8 +335,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     val rows = if (fq.isEmpty()) order else order.filterBy(fq) { tracks.getOrNull(it)?.searchKey.orEmpty() }
     // Start at the current track, with what already played above it.
     LaunchedEffect(Unit) { if (at > 0) listState.scrollToItem(at) }
-    // Saved queues are at the top of the list, above what played.
-    LaunchedEffect(showSaved) { if (showSaved) listState.animateScrollToItem(0) }
+    // Recently played is at the top of the list, above what played.
+    LaunchedEffect(showRecent) { if (showRecent) { ui.loadRecent(); listState.animateScrollToItem(0) } }
     val drag = fq.isEmpty()
     // Scrolled to the end with the assistant on: it adds the next tracks unless plenty are still to play.
     LaunchedEffect(listState) {
@@ -372,19 +370,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
             }
             FilterField(searchTaps, { searchTaps = it }, q) { q = it }
             LazyColumn(Modifier.weight(1f), state = listState) {
-                if (showSaved) {
-                    item { SectionTitle("Saved queues") }
-                    if (saved.isEmpty()) item { Text("No saved queues", Modifier.padding(horizontal = 20.dp), color = Muted) }
-                    itemsIndexed(saved) { i, s ->
-                        val info = listOfNotNull(s.time.takeIf { it > 0 }?.let { savedAt(it) }, "${s.index + 1} / ${s.ids.size}").joinToString(" · ")
-                        ListRow(null, s.name, info, trailing = {
-                            Row {
-                                SmallIcon(Icons.Default.Edit) { renaming = i }
-                                SmallIcon(Icons.Default.Close) { ui.deleteSaved(i) }
-                            }
-                        }) { showSaved = false; ui.resumeSaved(i) }
-                    }
-                }
+                if (showRecent) recentItems(ui, cat) { showRecent = false }
                 if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
                 items(rows, key = { keys[it] }) { i ->
                     val t = tracks[i] ?: return@items
@@ -408,12 +394,10 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                     Icon(icon, null, Modifier.size(18.dp))
                     Text(text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
                 }
-                button("Save for later", Icons.Default.BookmarkBorder) { ui.putQueueAside() }
-                button("Saved queues · ${saved.size}", Icons.Default.Bookmarks, active = showSaved) { showSaved = !showSaved }
+                button("Recently played", Icons.Default.History, active = showRecent) { showRecent = !showRecent }
             }
         }
     }
-    renaming?.let { i -> saved.getOrNull(i)?.let { s -> NameDialog("Rename queue", s.name, { renaming = null }) { ui.renameSaved(i, it.trim()) } } }
 }
 
 /** "3 of 10 · 41:07 left": [left] seconds from the start of the current track, going down as it plays. On its own, so only this line is redrawn every second. */
@@ -424,18 +408,6 @@ private fun QueueLeft(ui: Ui, at: Int, count: Int, left: Double) {
     LaunchedEffect(ui.controller, at) { while (true) { pos = ui.controller?.let { ui.remote.position(it) } ?: 0; delay(1000) } }
     Text("${at + 1} of $count · ${formatTime((left - pos / 1000.0).coerceAtLeast(0.0))} left", Modifier.padding(bottom = 6.dp),
         style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
-}
-
-/** When a queue was saved: "Today 18:40", "Yesterday 09:15", "Mon 8 Dec 21:03". */
-private fun savedAt(ms: Long): String {
-    val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-    val today = LocalDate.now()
-    val day = when (t.toLocalDate()) {
-        today -> "Today"
-        today.minusDays(1) -> "Yesterday"
-        else -> t.format(DateTimeFormatter.ofPattern(if (t.year == today.year) "EEE d MMM" else "d MMM yyyy", Locale.ENGLISH))
-    }
-    return "$day ${t.format(DateTimeFormatter.ofPattern("HH:mm"))}"
 }
 
 /** Below the last track of the queue: "Continue with assistant", then what it is doing and a button to stop it. */

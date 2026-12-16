@@ -470,13 +470,21 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                             LibrarySection.Tracks -> sortTracks(ui, c.tracks)
                                             else -> c.tracks
                                         }
-                                        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) { ui.play(shown(), shuffled = true, name = "All ${ui.section.name.lowercase()}") }
-                                        Box(
-                                            Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(shown(), name = "All ${ui.section.name.lowercase()}") },
-                                            Alignment.Center,
-                                        ) { Icon(Icons.Default.PlayArrow, "Play all", Modifier.size(24.dp), tint = UiColor.Black) }
+                                        // the whole library, or all liked tracks, can be built again for Recently played
+                                        val source = when (ui.libraryFilter) { LikeFilter.All -> "library"; LikeFilter.Liked -> "liked"; else -> "" }
+                                        if (ui.section != LibrarySection.Recent) {
+                                            SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) {
+                                                ui.play(shown(), shuffled = true, name = "All ${ui.section.name.lowercase()}", source = source)
+                                            }
+                                            Box(
+                                                Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                                                    .clickable { ui.play(shown(), name = "All ${ui.section.name.lowercase()}", source = source) },
+                                                Alignment.Center,
+                                            ) { Icon(Icons.Default.PlayArrow, "Play all", Modifier.size(24.dp), tint = UiColor.Black) }
+                                        }
                                     }
                                     when (ui.section) {
+                                        LibrarySection.Recent -> RecentTab(ui, full)
                                         LibrarySection.Albums -> AlbumsTab(ui, c)
                                         LibrarySection.Tracks -> TracksTab(ui, c)
                                         LibrarySection.Artists -> ArtistsTab(ui, c)

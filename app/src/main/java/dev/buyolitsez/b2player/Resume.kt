@@ -17,8 +17,8 @@ import java.util.concurrent.Executors
  * One queue across devices: whoever plays writes state/now-playing.json, and the app, while it does not play,
  * takes over what cmus played after this phone did, paused at the same track and position.
  */
-class Handoffs(context: Context) {
-    private val prefs = context.getSharedPreferences("handoff", Context.MODE_PRIVATE)
+class Handoffs(private val app: App) {
+    private val prefs = app.getSharedPreferences("handoff", Context.MODE_PRIVATE)
     private val writer = Executors.newSingleThreadExecutor()   // uploads land in the order they were made
 
     /** When the queue was last sent to a computer or taken from one, so the phone looks for the other side's answer soon. */
@@ -53,6 +53,8 @@ class Handoffs(context: Context) {
         }
         val json = JSONObject().put("version", 1).put("track", queue.first()).put("past", JSONArray(past)).put("queue", JSONArray(queue))
             .put("position_ms", positionMs).put("playing", playing).put("time", now).put("device", "phone")
+            .put("session", app.library.sessionId.takeIf { it > 0 } ?: now.also { app.library.sessionId = it }).put("name", app.library.queueName).put("source", app.library.sessionSource)
+            .put("shuffle", app.prefs.shuffle.value)
         if (to != null) json.put("to", to)
         if (action != null) json.put("action", action)
         if (from != null) json.put("from", from)
@@ -79,7 +81,8 @@ class Handoffs(context: Context) {
         val o = b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()) } ?: return null
         fun ids(name: String) = o.optJSONArray(name)?.let { a -> List(a.length()) { a.getString(it) } }
         val h = Handoff(ids("past").orEmpty(), ids("queue") ?: listOf(o.getString("track")), o.getLong("position_ms"),
-            o.optBoolean("playing"), o.getLong("time"), o.getString("device"), o.optString("to"), o.optString("from"))
+            o.optBoolean("playing"), o.getLong("time"), o.getString("device"), o.optString("to"), o.optString("from"),
+            o.optLong("session"), o.optString("name"), o.optString("source"), o.optBoolean("shuffle"))
         return h.takeIf { it.isNews(prefs.getLong("written", 0), prefs.getLong("dismissed", 0)) }
     }
 
@@ -114,8 +117,7 @@ class Remote(private val ui: Ui) {
 
     /**
      * Takes over what the other device played, paused, so Play goes on from there: its queue with the tracks
-     * played before, the track and the position. A different queue here goes to the saved queues first,
-     * unless it came from the last take-over itself.
+     * played before, the track and the position, and its session.
      */
     fun takeOver(h: Handoff) {
         // The computer sent away from (Arch, when Mac was picked): its pause does not hide that the other one plays.
@@ -151,16 +153,18 @@ class Remote(private val ui: Ui) {
         handoff = h.takeIf { live != null }
         shownIndex = index
         AppLog.d("ui", "Take over ${ids.size} tracks from ${h.device} at $index${if (live != null) ", playing" else ""}")
+        val q = SavedQueue(h.name.ifEmpty { queueName(ids.mapNotNull { byId[it] }) }, ids, index, pos, h.time,
+            h.session.takeIf { it > 0 } ?: h.time, h.source, h.shuffle, h.device)
         if (ids == ui.queueIds) {
+            ui.takeSession(q)
             takenIds = ids
             // While it plays the position moves on by itself here, so only a new track needs a seek.
             if (c.currentMediaItemIndex != index || live == null && abs(c.currentPosition - pos) > 1000) c.seekTo(index, pos)
             if (play) c.play()
             return
         }
-        val keep = ui.queueIds != takenIds
         takenIds = ids
-        ui.playTaken(SavedQueue("From ${h.device.replaceFirstChar(Char::uppercase)}", ids, index, pos), play, keep)
+        ui.playTaken(q, play)
     }
 
     /**
@@ -178,6 +182,15 @@ class Remote(private val ui: Ui) {
         if (r != null) app.handoffs.from = r.device
         app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), position(c), r != null || ui.playing, to = device)
         await(device, "Starting on ${device.replaceFirstChar(Char::uppercase)}…")
+    }
+
+    /**
+     * A new queue plays where music plays now, as in Spotify Connect: on the computer that plays, is about to
+     * or was paused from here, else here.
+     */
+    fun start(c: Player) {
+        val on = handoff?.device ?: sending ?: pausedOn
+        if (on == null) c.play() else send(on, c, 0)
     }
 
     /**
@@ -294,7 +307,7 @@ class Remote(private val ui: Ui) {
         return if (end > last) minOf(end, last + 10_000) else last + 10_000
     }
 
-    /** The queue of the last take-over, so cmus moving through albums does not fill the saved queues. */
+    /** The queue of the last take-over, to tell a play here of that queue from one of another queue. */
     private var takenIds: List<String>? = null
 }
 
