@@ -176,7 +176,7 @@ class App : Application() {
         val missing = cat.tracks.filter { library.isLiked(it) && !downloaded(it) }
         if (missing.isEmpty()) return
         AppLog.i("download", "${missing.size} liked tracks aren't on the phone")
-        DownloadWorker.enqueue(this, "liked-missing", "${missing.size} liked tracks", missing, wifiOnly = prefs.autoWifiOnly.value)
+        DownloadWorker.enqueue(this, "liked-missing", "${missing.size} liked tracks", missing, wifiOnly = prefs.autoWifiOnly.value, auto = true)
     }
 
     /**
@@ -220,7 +220,7 @@ class App : Application() {
         if (liked && prefs.autoDownloadLiked.value) {
             val one = changed.singleOrNull()
             DownloadWorker.enqueue(this, one?.let { "like:${it.id}" } ?: "likes:${System.currentTimeMillis()}",
-                one?.title ?: "${changed.size} liked tracks", changed, wifiOnly = prefs.autoWifiOnly.value)
+                one?.title ?: "${changed.size} liked tracks", changed, wifiOnly = prefs.autoWifiOnly.value, auto = true)
         }
         if (!liked) changed.forEach { DownloadWorker.cancel(this, "like:${it.id}", listOf(it)) }
         if (!liked && prefs.deleteOnUnlike.value) {
