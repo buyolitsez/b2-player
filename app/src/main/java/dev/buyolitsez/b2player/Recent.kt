@@ -63,6 +63,7 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
     val track = q.ids.getOrNull(q.index)?.let { cat.byId[it] }
     // The cover of what the row is named after: its album, else the album of the track it stopped on.
     val album = q.source.removePrefix("album:").takeIf { q.source.startsWith("album:") }?.let { id -> cat.albums.find { it.id == id } }
+        ?: q.ids.firstNotNullOfOrNull { id -> cat.byId[id]?.album?.takeIf { it.title == q.name } }
     val name = q.name.ifEmpty { queueName(q.ids.mapNotNull { cat.byId[it] }) }
     val info = listOfNotNull(track?.title, q.device.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase), playedAt(q.time)).joinToString(" · ")
     var menu by remember { mutableStateOf(false) }
