@@ -60,6 +60,7 @@ sealed interface Screen {
     data class PlaylistView(val id: String) : Screen
     data object LikedView : Screen
     data object HistoryView : Screen
+    data object ObsessionsView : Screen
     data object Downloads : Screen
     data object EqualizerView : Screen
     data object Settings : Screen
@@ -105,6 +106,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     var colors by mutableStateOf(DefaultColors)
     /** Tracks waiting for the "Add to playlist" dialog. */
     var addToPlaylist by mutableStateOf<List<Track>?>(null)
+    /** Track waiting for the "Set as obsession" dialog. */
+    var obsessing by mutableStateOf<Track?>(null)
     /** Track shown in the "Track info" dialog. */
     var trackInfo by mutableStateOf<Track?>(null)
     /** The track whose actions sheet is open; [extra] adds rows of the screen it was opened from. */
@@ -262,6 +265,17 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         app.ratings.set(a.id, rating)
         version++
         app.scope.launch(Dispatchers.IO) { runCatching { app.syncRatings() }.onFailure { AppLog.w("sync", "Ratings sync failed", it) } }
+    }
+
+    fun obsessions(): List<Obsession> { version; return app.obsessions.all }
+    fun currentObsession(): Obsession? { version; return app.obsessions.current() }
+
+    fun setObsession(t: Track, note: String) { app.obsessions.set(t.id, note); obsessionsChanged() }
+    fun removeObsession(o: Obsession) { app.obsessions.remove(o); obsessionsChanged() }
+
+    private fun obsessionsChanged() {
+        version++
+        app.scope.launch(Dispatchers.IO) { runCatching { app.obsessions.sync(app.b2) }.onFailure { AppLog.w("sync", "Obsessions sync failed", it) } }
     }
 
     // ---------- queue ----------
@@ -737,8 +751,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             app.ratings.sync(app.b2)
             app.playlists.sync(app.b2)
             app.history.sync(app.b2)
+            app.obsessions.sync(app.b2)
             runCatching { app.lastFm.flush() }
-            AppLog.i("sync", "Likes, ratings, playlists and history synced in ${System.currentTimeMillis() - syncStarted} ms")
+            AppLog.i("sync", "Likes, ratings, playlists, history and obsessions synced in ${System.currentTimeMillis() - syncStarted} ms")
         }.join()
         withContext(Dispatchers.IO) { runCatching { app.downloadMissingLiked() }.onFailure { AppLog.w("download", "Liked downloads check failed", it) } }
         version++

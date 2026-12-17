@@ -120,6 +120,7 @@ class App : Application() {
     lateinit var prefs: Prefs
     lateinit var playlists: Playlists
     lateinit var ratings: Ratings
+    lateinit var obsessions: Obsessions
     lateinit var history: History
     lateinit var handoffs: Handoffs
     lateinit var sessions: Sessions
@@ -182,7 +183,7 @@ class App : Application() {
 
     /**
      * Folders and files renamed on the computer are listed in state/renames.tsv as "old<TAB>new" paths, and the
-     * bucket's likes, playlists and history already have the new ids: the local copies of those, the queues and the
+     * bucket's likes, playlists, history and obsessions already have the new ids: the local copies of those, the queues and the
      * downloads get them here, before they sync. Runs the lines not applied yet.
      */
     @Synchronized fun applyRenames(): Boolean {
@@ -196,6 +197,7 @@ class App : Application() {
         library.rename(::moved, pairs)
         playlists.rename(::moved)
         history.rename(::moved)
+        obsessions.rename(::moved)
         library.renamesSeen = lines.size
         AppLog.i("rename", "Applied ${pairs.size} renames")
         return true
@@ -325,6 +327,7 @@ class App : Application() {
         b2 = B2(this)
         playlists = Playlists(this)
         ratings = Ratings(this)
+        obsessions = Obsessions(this)
         history = History(this)
         handoffs = Handoffs(this)
         sessions = Sessions(this)

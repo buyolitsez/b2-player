@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
                         val unknown = runCatching { app.syncLikes() }.getOrDefault(false)
                         runCatching { app.syncRatings() }
                         playlists = runCatching { app.playlists.sync(app.b2) }.getOrDefault(false)
+                        playlists = runCatching { app.obsessions.sync(app.b2) }.getOrDefault(false) || playlists
                         renamed || unknown || runCatching { app.catalogChanged() }.getOrDefault(false)
                     }
                     if (playlists) ui.version++
@@ -291,6 +292,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
         value = when (screen) {
             is Screen.AlbumView -> screen.album.cover?.let { k -> ui.covers.load(k)?.let { withContext(Dispatchers.Default) { coverColors(it).background } } }
             Screen.LikedView -> LikedTint
+            Screen.ObsessionsView -> ui.currentObsession()?.let { cat?.byId?.get(it.trackId) }?.album?.cover
+                ?.let { k -> ui.covers.load(k)?.let { withContext(Dispatchers.Default) { coverColors(it).background } } }
             else -> null
         }
     }
@@ -323,6 +326,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             is Screen.GenreView -> screen.name.ifEmpty { NO_GENRE }
                             is Screen.FolderView -> screen.path.substringAfterLast('/')
                             Screen.HistoryView -> "History and stats"
+                            Screen.ObsessionsView -> "Obsessions"
                             Screen.Downloads -> "Downloads"
                             Screen.EqualizerView -> "Equalizer"
                             Screen.Assistant -> "Assistant"
@@ -450,6 +454,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             screen is Screen.PlaylistView -> PlaylistScreen(ui, full, screen.id)
                             screen == Screen.LikedView -> LikedScreen(ui, full)
                             screen == Screen.HistoryView -> HistoryScreen(ui, full)
+                            screen == Screen.ObsessionsView -> ObsessionsScreen(ui, full)
                             else -> when (ui.tab) {
                                 Tab.Library -> Column {
                                     Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -525,6 +530,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
         }
     }
     AddToPlaylistDialog(ui)
+    ObsessionDialog(ui)
     DeleteDialog(ui)
     TrackInfoDialog(ui)
     UpdateDialog(ui.app.updates)

@@ -366,6 +366,8 @@ fun TrackSheet(ui: Ui) {
                 tile("Playlists", Icons.AutoMirrored.Filled.PlaylistAdd) { ui.addToPlaylist = listOf(t) }
             }
             req.extra?.invoke(this, close)
+            val obsession = ui.currentObsession()?.trackId == t.id
+            MenuItem(if (obsession) "Edit obsession" else "Set as obsession", Icons.Default.AutoAwesome, close) { ui.obsessing = t }
             if (ui.downloaded(t)) MenuItem("Remove download", Icons.Default.Delete, close) { ui.deleteDownloads(listOf(t)) }
             else MenuItem("Download", Icons.Default.Download, close) { ui.download(t.id, t.title, listOf(t)) }
             // Hide the links to the screen that is already open.
