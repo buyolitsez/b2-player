@@ -28,7 +28,7 @@ class Sessions(private val app: App) {
 
     /** Puts [q] at the top, in place of an older entry of the same session or of the same album, playlist and so on. */
     fun archive(q: SavedQueue, done: (List<SavedQueue>) -> Unit) = edit(done) { list ->
-        listOf(q) + list.filter { it.session != q.session && (q.source.isEmpty() || it.source != q.source) }
+        listOf(q) + list.filter { it.session != q.session && it.key != q.key }
     }
 
     fun remove(q: SavedQueue, done: (List<SavedQueue>) -> Unit) = edit(done) { list -> list.filter { it.session != q.session } }
@@ -60,6 +60,9 @@ class Sessions(private val app: App) {
         app.b2.upload(KEY, format(list).toByteArray(), "application/json")
         prefs.edit().putBoolean("dirty", false).apply()
     }.onFailure { AppLog.w("sessions", "Recently played upload failed", it) }
+
+    /** One entry per album, playlist and so on: what it can be built from, else its name. */
+    private val SavedQueue.key get() = source.ifEmpty { "name:$name" }
 
     companion object {
         const val KEY = "state/sessions.json"
