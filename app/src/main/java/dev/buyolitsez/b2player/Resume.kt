@@ -120,6 +120,9 @@ class Remote(private val ui: Ui) {
      * played before, the track and the position, and its session.
      */
     fun takeOver(h: Handoff) {
+        // Read again on each look while it plays: once taken, [follow] keeps up with it here.
+        if (h == seen) return
+        seen = h
         // The computer sent away from (Arch, when Mac was picked): its pause does not hide that the other one plays.
         if (!h.playing && h.device == app.handoffs.stopping && h.device != active && System.currentTimeMillis() - app.handoffs.sentAt < 60_000) {
             AppLog.d("handoff", "Ignored the pause of ${h.device}, which stopped for $active")
@@ -272,19 +275,28 @@ class Remote(private val ui: Ui) {
     /** The position to show: the other device's while it plays, else this player's. */
     fun position(c: Player): Long = at()?.second ?: c.currentPosition
 
-    /** Keeps the paused queue on the other device's track while it plays; lets go when it stops. */
+    /**
+     * Keeps the paused queue on the other device's track and near its position while it plays, so the player here
+     * has that part loaded and Play here sounds at once; lets go when it stops.
+     */
     suspend fun follow() {
         while (handoff != null) {
             val c = ui.controller ?: return
             val at = at()
             if (at == null) { handoff = null; return }
-            if (ui.queueIds == takenIds && at.first != shownIndex) { shownIndex = at.first; c.seekTo(at.first, at.second) }
+            // after a restart the queue here is not prepared, and nothing loads until it is
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            if (ui.queueIds == takenIds && (at.first != shownIndex || abs(c.currentPosition - at.second) > 5000)) {
+                shownIndex = at.first
+                c.seekTo(at.first, at.second)
+            }
             delay(250)
         }
     }
 
     /** Play here, from where the other device has got to. */
     fun resume(c: Player) {
+        AppLog.d("ui", "Play here${handoff?.let { ", from ${it.device}" }.orEmpty()}")
         if (ui.queueIds == takenIds) at()?.let { (i, pos) -> c.seekTo(i, pos) }
         // cmus stops once it sees the phone play
         handoff?.let { if (it.playing) app.handoffs.from = it.device }
@@ -303,6 +315,9 @@ class Remote(private val ui: Ui) {
         ui.playing -> last + 60_000
         else -> last + 2_000
     }
+
+    /** The last file taken over, see [takeOver]. */
+    private var seen: Handoff? = null
 
     /** The queue of the last take-over, to tell a play here of that queue from one of another queue. */
     private var takenIds: List<String>? = null
