@@ -61,6 +61,8 @@ fun LazyListScope.recentItems(ui: Ui, cat: Catalog, onPlay: () -> Unit) {
 @Composable
 private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
     val track = q.ids.getOrNull(q.index)?.let { cat.byId[it] }
+    // The cover of what the row is named after: its album, else the album of the track it stopped on.
+    val album = q.source.removePrefix("album:").takeIf { q.source.startsWith("album:") }?.let { id -> cat.albums.find { it.id == id } }
     val name = q.name.ifEmpty { queueName(q.ids.mapNotNull { cat.byId[it] }) }
     val info = listOfNotNull(track?.title, q.device.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase), playedAt(q.time)).joinToString(" · ")
     var menu by remember { mutableStateOf(false) }
@@ -73,7 +75,7 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
             ).padding(horizontal = 20.dp).height(64.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(ui, track?.album?.cover, 44.dp)
+            Cover(ui, (album ?: track?.album)?.cover, 44.dp)
             Column(Modifier.padding(start = 14.dp).weight(1f)) {
                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 Text(info, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -82,7 +84,6 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
         DropdownMenu(menu, { menu = false }, containerColor = Gray2) {
             DropdownMenuItem({ Text("Play from the start") }, { menu = false; onPlay(); ui.resumeRecent(q, fromStart = true) },
                 leadingIcon = { Icon(Icons.Default.Replay, null) })
-            val album = q.source.removePrefix("album:").takeIf { q.source.startsWith("album:") }?.let { id -> cat.albums.find { it.id == id } }
             if (album != null) DropdownMenuItem({ Text("Open album") }, { menu = false; ui.open(Screen.AlbumView(album)) },
                 leadingIcon = { Icon(Icons.Default.Album, null) })
             val playlist = q.source.removePrefix("playlist:").takeIf { q.source.startsWith("playlist:") }?.let { ui.app.playlists.get(it) }
