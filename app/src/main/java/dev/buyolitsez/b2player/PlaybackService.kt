@@ -64,6 +64,7 @@ class PlaybackService : MediaSessionService() {
     private val prefetchExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var prefetching = listOf<CacheWriter>()
     private var saveJob: Job? = null
+    private var watchJob: Job? = null
     private var lastId: String? = null
 
     // Listening time of the current track, for history and Last.fm.
@@ -142,6 +143,8 @@ class PlaybackService : MediaSessionService() {
                 // Only once the current track plays, so preloading never competes with its start.
                 if (isPlaying) prefetch(player)
                 if (isPlaying && switchedAt > 0) { AppLog.d("player", "Sound after ${System.currentTimeMillis() - switchedAt} ms"); switchedAt = 0 }
+                watchJob?.cancel()
+                if (isPlaying) watchJob = app.scope.launch(Dispatchers.Main) { watchComputers(player) }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 AppLog.e("player", "${error.errorCodeName} on ${player.currentMediaItem?.mediaId}", error)
@@ -393,6 +396,24 @@ class PlaybackService : MediaSessionService() {
         AppLog.i("player", "Lite ${app.prefs.liteStreaming.value}: ${changed.size} tracks switched")
     }
 
+    /**
+     * While this phone plays, also with the app in the background: a computer that started playing the session since
+     * (its write names the phone as the device that stops) has the phone pause, so the two don't sound at once.
+     * The app, once open, shows what the computer plays.
+     */
+    private suspend fun watchComputers(player: Player) {
+        while (true) {
+            delay(5000)
+            val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
+            if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
+                AppLog.i("handoff", "${h.device} plays now: paused here")
+                app.handoffs.quiet = true
+                player.pause()
+                return
+            }
+        }
+    }
+
     /** Debounced: remembers the queue and position so it survives app restarts. */
     private fun saveQueue(player: Player) {
         saveJob?.cancel()
@@ -485,6 +506,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         listenJob?.cancel()
+        watchJob?.cancel()
         likeJob?.cancel()
         app.audioFx.release()
         prefetching.forEach { it.cancel() }; prefetching = emptyList()
