@@ -157,7 +157,15 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     private fun removeFromPlayer(gone: List<Int>) {
         val c = controller ?: return
-        gone.sortedDescending().forEach { c.removeMediaItem(it) }
+        // Neighbours go in one call: one by one is slow with a long queue.
+        val sorted = gone.sortedDescending()
+        var i = 0
+        while (i < sorted.size) {
+            var j = i
+            while (j + 1 < sorted.size && sorted[j + 1] == sorted[j] - 1) j++
+            c.removeMediaItems(sorted[j], sorted[i] + 1)
+            i = j + 1
+        }
     }
 
     /**
@@ -312,21 +320,23 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
              source: String = "") = scope.launch {
         val c = controller ?: return@launch
         if (tracks.isEmpty()) return@launch
+        // The queue has no repeats: a playlist can hold a track twice, the queue has it once.
+        val unique = tracks.distinctBy { it.id }
+        val start = unique.indexOf(tracks[index.coerceIn(0, tracks.size - 1)])
         filterJob?.cancel()
         prefs.queueFilter.set(LikeFilter.All.name)
-        val start = index.coerceIn(0, tracks.size - 1)
         val before = snapshot()
         val wasShuffled = shuffle
         assistant.stopRadio()
         // "Shuffle" turns shuffle on, a plain play turns it off: an album started with Play plays in order.
         prefs.shuffle.set(shuffled)
-        AppLog.d("ui", "Play ${tracks.size} tracks from ${tracks.first().album.dir}, start $start, shuffle $shuffled")
+        AppLog.d("ui", "Play ${unique.size} tracks from ${unique.first().album.dir}, start $start, shuffle $shuffled")
         val t0 = SystemClock.elapsedRealtime()
         // Downloaded files are looked up for each track: too slow for the main thread with the whole library.
-        val items = withContext(Dispatchers.IO) { library.mediaItems(tracks) }
+        val items = withContext(Dispatchers.IO) { library.mediaItems(unique) }
         AppLog.d("ui", "Queue items in ${SystemClock.elapsedRealtime() - t0} ms")
         if (controller !== c) return@launch
-        library.queueSource = tracks.map { it.id }
+        library.queueSource = unique.map { it.id }
         library.queueName = name
         library.sessionId = System.currentTimeMillis()
         library.sessionSource = source
@@ -340,7 +350,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         c.prepare()
         remote.start(c)
         before?.let(::archive)
-        if (before != null && before.ids != tracks.map { it.id }) {
+        if (before != null && before.ids != unique.map { it.id }) {
             replaced = before to wasShuffled
             if (prefs.undoReplace.value) scope.launch {
                 snackbar.currentSnackbarData?.dismiss()
@@ -351,24 +361,26 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
     }
 
-    fun playNext(tracks: List<Track>) = scope.launch {
-        val c = controller ?: return@launch
-        if (c.mediaItemCount == 0) { play(tracks); return@launch }
-        val items = withContext(Dispatchers.IO) { library.mediaItems(tracks.filter { passes(it) }) }
-        if (controller !== c) return@launch
-        val src = source()
-        val at = src.indexOf(currentId) + 1
-        library.queueSource = src.take(at) + tracks.map { it.id } + src.drop(at)
-        c.addMediaItems(c.currentMediaItemIndex + 1, items)
-    }
+    fun playNext(tracks: List<Track>) = insert(tracks, next = true)
 
-    fun addToEnd(tracks: List<Track>) = scope.launch {
+    fun addToEnd(tracks: List<Track>) = insert(tracks, next = false)
+
+    /**
+     * Adds [tracks] after the current track or at the end. The queue has no repeats: a track that is already
+     * in it moves to the new place. The current track stays where it is and plays on.
+     */
+    private fun insert(tracks: List<Track>, next: Boolean) = scope.launch {
         val c = controller ?: return@launch
         if (c.mediaItemCount == 0) { play(tracks); return@launch }
-        val items = withContext(Dispatchers.IO) { library.mediaItems(tracks.filter { passes(it) }) }
+        val add = tracks.distinctBy { it.id }.filter { it.id != currentId }
+        val ids = add.map { it.id }.toSet()
+        val items = withContext(Dispatchers.IO) { library.mediaItems(add.filter { passes(it) }) }
         if (controller !== c) return@launch
-        library.queueSource = source() + tracks.map { it.id }
-        c.addMediaItems(items)
+        val src = source().filter { it !in ids }
+        val at = if (next) src.indexOf(currentId) + 1 else src.size
+        library.queueSource = src.take(at) + ids + src.drop(at)
+        removeFromPlayer((0 until c.mediaItemCount).filter { c.getMediaItemAt(it).mediaId in ids })
+        c.addMediaItems(if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount, items)
     }
 
     private var lastSwipe = 0L
