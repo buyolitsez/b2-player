@@ -293,18 +293,15 @@ class Remote(private val ui: Ui) {
     }
 
     /**
-     * When to look at what the other device plays next: a moment after its track ends while it plays, so the
-     * next one shows at once, and at least every 10 s for a pause or a skip there; every 5 s while nothing plays, for a queue sent here from cmus,
-     * and once a minute while this phone plays.
+     * When to look at what the other device plays next, while the app is open: every 2 s while this phone does not
+     * play, so a play, pause or skip there shows at once (one small read with the kept sign-in); once a minute
+     * while this phone plays.
      */
-    fun nextCheck(last: Long): Long {
+    fun nextCheck(last: Long): Long = when {
         // sent to cmus or taken from it a moment ago: its answer shows at once
-        if (System.currentTimeMillis() - app.handoffs.sentAt < 30_000) return last + 1000
-        if (ui.playing) return last + 60_000
-        val (i, pos) = at() ?: return last + 5_000
-        val t = ui.queueIds.getOrNull(i)?.let { app.catalog.value?.byId?.get(it) } ?: return last + 10_000
-        val end = System.currentTimeMillis() + (t.duration * 1000).toLong() - pos + 2500
-        return if (end > last) minOf(end, last + 10_000) else last + 10_000
+        System.currentTimeMillis() - app.handoffs.sentAt < 30_000 -> last + 1000
+        ui.playing -> last + 60_000
+        else -> last + 2_000
     }
 
     /** The queue of the last take-over, to tell a play here of that queue from one of another queue. */

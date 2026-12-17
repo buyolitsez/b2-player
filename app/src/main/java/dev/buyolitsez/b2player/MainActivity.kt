@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
                 try { awaitCancellation() } finally { cm.unregisterNetworkCallback(callback) }
             }
         }
-        // What cmus plays, on return to the app and then as often as Ui.nextHandoffCheck says.
+        // What cmus plays, on return to the app and then as often as Remote.nextCheck says.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 var last = 0L
