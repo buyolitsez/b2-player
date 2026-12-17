@@ -82,6 +82,8 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                 Text(t.artist, style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = Color(0xFFC9C9C9),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { ui.open(Screen.ArtistView(t.album.artist), Tab.Library) })
             }
+            if (ui.currentObsession()?.trackId == t.id)
+                SmallIcon(Icons.Default.AutoAwesome, accent, 20.dp, Modifier.offset(x = 10.dp)) { ui.open(Screen.ObsessionsView, Tab.Playlists) }
             // Shifted right so the heart lines up with the cover's edge, not the button's.
             SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, white, 24.dp, Modifier.offset(x = 10.dp)) { ui.toggleLike(t) }
         }

@@ -507,6 +507,25 @@ fun AlbumScreen(ui: Ui, a: Album) {
 
 // ---------------- playlists, liked, history ----------------
 
+/** A row that opens Obsessions: the obsession of the week with its cover, or the title when there is none. */
+@UnstableApi
+@Composable
+fun ObsessionRow(ui: Ui, cat: Catalog, modifier: Modifier = Modifier) {
+    val t = ui.currentObsession()?.let { cat.byId[it.trackId] }
+    Row(
+        modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF161616))
+            .clickable { ui.open(Screen.ObsessionsView, Tab.Playlists) }.padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (t != null) Cover(ui, t.album.cover, 40.dp) else Icon(Icons.Default.AutoAwesome, null, Modifier.size(22.dp), tint = Color(0xFFC9C9C9))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(if (t != null) "Obsession of the week" else "Obsessions", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            if (t != null) Text("${t.title} · ${t.artist}", style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (t != null) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
 /** Covers of the first four albums of a playlist in a square, or the first cover when there are fewer. */
 @UnstableApi
 @Composable
@@ -559,6 +578,7 @@ fun PlaylistsTab(ui: Ui, cat: Catalog) {
                     }
                 }
             }
+            ObsessionRow(ui, cat, Modifier.padding(horizontal = 20.dp))
             if (lists.isNotEmpty()) Text("Your playlists", Modifier.padding(20.dp, 18.dp, 20.dp, 6.dp), style = MaterialTheme.typography.titleLarge)
         }
         items(lists, key = { it.id }) { p ->
@@ -758,6 +778,7 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
             )
             if (plays.isEmpty()) Text("Nothing yet. A play counts after half the track or 4 minutes.", Modifier.padding(20.dp), color = Muted)
         }
+        if (ui.currentObsession() != null) item { ObsessionRow(ui, cat, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
         if (topTracks.isNotEmpty()) item { SectionTitle("Top tracks") }
         itemsIndexed(topTracks, key = { _, p -> "t" + p.first.id }) { i, (t, n) ->
             TrackRow(ui, t, showCover = true, onClick = { ui.play(topTracks.map { it.first }, i, name = "Top tracks") }, subtitle = "${plays(n)} · ${t.artist}")

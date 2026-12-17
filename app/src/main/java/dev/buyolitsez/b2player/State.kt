@@ -169,6 +169,72 @@ class Ratings(context: Context) {
     companion object { const val KEY = "state/ratings.json" }
 }
 
+/** A track set as the obsession of the week, with why, if said. */
+data class Obsession(val trackId: String, val time: Long, val note: String)
+
+/**
+ * Obsessions, newest first, kept in prefs and synced to state/obsessions.json in the bucket. Only the phone writes
+ * them, so unsent edits replace the bucket copy and otherwise the bucket copy wins.
+ */
+class Obsessions(context: Context) {
+    private val prefs = context.getSharedPreferences("obsessions", Context.MODE_PRIVATE)
+
+    @get:Synchronized
+    var all: List<Obsession> = parse(prefs.getString("data", null))
+        private set(v) { field = v; prefs.edit().putString("data", toJson(v).toString()).putBoolean("dirty", true).apply() }
+
+    /** The newest one, for a week from when it was set. */
+    @Synchronized fun current(): Obsession? = all.firstOrNull()?.takeIf { System.currentTimeMillis() - it.time < WEEK }
+
+    /** A new obsession replaces the current one; setting the current track again only changes the note. */
+    @Synchronized fun set(trackId: String, note: String) {
+        val cur = current()
+        val time = cur?.takeIf { it.trackId == trackId }?.time ?: System.currentTimeMillis()
+        all = listOf(Obsession(trackId, time, note.trim())) + all.filter { it != cur }
+    }
+
+    @Synchronized fun remove(o: Obsession) { all = all.filter { it != o } }
+
+    /** Returns whether the obsessions here changed. */
+    fun sync(b2: B2): Boolean {
+        val (dirty, sent) = synchronized(this) { prefs.getBoolean("dirty", false) to all }
+        if (dirty) {
+            b2.upload(KEY, toJson(sent).toString(1).toByteArray(), "application/json")
+            synchronized(this) { if (all == sent) prefs.edit().putBoolean("dirty", false).apply() }
+            return false
+        }
+        val remote = b2.fetchOrNull(KEY)?.decodeToString()?.let(::parse) ?: return false
+        return synchronized(this) {
+            if (prefs.getBoolean("dirty", false) || remote == all) return false
+            all = remote
+            prefs.edit().putBoolean("dirty", false).apply()
+            true
+        }
+    }
+
+    /** Renames made on the computer, which has renamed the bucket copy already. */
+    @Synchronized fun rename(moved: (String) -> String) {
+        val dirty = prefs.getBoolean("dirty", false)
+        all = all.map { it.copy(trackId = moved(it.trackId)) }
+        prefs.edit().putBoolean("dirty", dirty).apply()
+    }
+
+    private fun toJson(list: List<Obsession>) = JSONObject().put("version", 1).put(
+        "obsessions",
+        JSONArray(list.map { JSONObject().put("track", it.trackId).put("time", it.time).put("note", it.note) }),
+    )
+
+    private fun parse(s: String?): List<Obsession> {
+        val arr = s?.let { JSONObject(it).optJSONArray("obsessions") } ?: return emptyList()
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Obsession(o.getString("track"), o.getLong("time"), o.optString("note"))
+        }.sortedByDescending { it.time }
+    }
+
+    companion object { const val KEY = "state/obsessions.json"; const val WEEK = 7 * 86_400_000L }
+}
+
 /** Musicolet-style .m3u lines to catalog tracks: by file name and folder, then by "artist - title" from #EXTINF. */
 class M3uMatcher(cat: Catalog) {
     private val byName = cat.tracks.groupBy { it.path.substringAfterLast('/').lowercase() }
