@@ -64,6 +64,8 @@ class Prefs(context: Context) {
     val libraryFilter = Str("libraryFilter", "All")
     /** Stream the light Opus copies of tracks that have them (the button in Now playing). */
     val liteStreaming = Bool("liteStreaming", false)
+    /** Now playing shows the track length on the right instead of the time left (tap the time). */
+    val showLength = Bool("showLength", false)
     // Downloads
     val autoDownloadLiked = Bool("autoDownloadLiked", true)
     val autoWifiOnly = Bool("autoWifiOnly", true)
