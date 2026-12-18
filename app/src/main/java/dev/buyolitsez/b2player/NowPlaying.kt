@@ -133,7 +133,10 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                     style = MaterialTheme.typography.labelSmall, color = if (lite) accent else Color(0xFF9A9A9A))
                 SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.remote.position(c) + 30_000).coerceAtMost(dur); ui.remote.seek(c, pos) }
             }
-            Text("-" + formatTime((t.duration - at).coerceAtLeast(0.0)), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
+            // Tap switches between the time left and the track length.
+            val length = ui.prefs.showLength
+            Text(if (length.value) formatTime(t.duration) else "-" + formatTime((t.duration - at).coerceAtLeast(0.0)),
+                Modifier.weight(1f).clickable { length.set(!length.value) }, style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { ui.toggleShuffle() }
