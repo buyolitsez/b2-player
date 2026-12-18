@@ -617,15 +617,15 @@ fun NameDialog(title: String, initial: String, dismiss: () -> Unit, done: (Strin
 fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
     val p = remember(ui.version, id) { ui.app.playlists.get(id) }
     if (p == null) { Placeholder("Playlist was deleted"); return }
-    val tracks = remember(p, cat) { ui.playlistTracks(p, cat) }
+    // Tracks are kept in the order they were added; the newest are shown first, so edits work on the reversed list.
+    val tracks = remember(p, cat) { ui.playlistTracks(p, cat).asReversed() }
     val keys = remember(tracks) { stableKeys(tracks.map { it.id }) }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val reorder = rememberReorderableLazyListState(listState) { from, to ->
-        ui.editPlaylist(id) { pl -> pl.copy(trackIds = pl.trackIds.toMutableList().apply { add(to.index - 1, removeAt(from.index - 1)) }) }
-    }
-    fun dropAt(i: Int): Unit = ui.editPlaylist(id) { pl -> pl.copy(trackIds = pl.trackIds.toMutableList().apply { removeAt(i) }) }
+    fun edit(f: MutableList<String>.() -> Unit) = ui.editPlaylist(id) { pl -> pl.copy(trackIds = pl.trackIds.reversed().toMutableList().apply(f).reversed()) }
+    val reorder = rememberReorderableLazyListState(listState) { from, to -> edit { add(to.index - 1, removeAt(from.index - 1)) } }
+    fun dropAt(i: Int): Unit = edit { removeAt(i) }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
     // Rows keep their playlist index so remove works on the filtered list; dragging is off while filtering.
