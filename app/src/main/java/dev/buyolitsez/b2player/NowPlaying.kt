@@ -199,13 +199,14 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         val coverSize = maxHeight - 96.dp
         Box(Modifier.fillMaxSize().background(fade(tint, h * 1.15f)))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Close, the album it plays from, the track menu.
+            // Close, the album it plays from, search, the track menu.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallIcon(Icons.Default.KeyboardArrowDown, white, 30.dp) { ui.nowOpen = false }
                 Column(Modifier.weight(1f).clickable { ui.open(Screen.AlbumView(t.album), Tab.Library) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("FROM THE ALBUM", style = MaterialTheme.typography.labelSmall, color = Color(0xFFC9C9C9))
                     Text(t.album.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                SmallIcon(Icons.Default.Search, white, 22.dp) { ui.searchLibrary() }
                 SmallIcon(Icons.Default.MoreVert, white, 22.dp) { openMenu() }
             }
             if (landscape) {

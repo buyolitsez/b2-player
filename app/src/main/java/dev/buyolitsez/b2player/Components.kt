@@ -173,11 +173,16 @@ fun SearchBox(value: String, onChange: (String) -> Unit, placeholder: String, fo
 
 /**
  * Search field above a list, opened with the search button in the top bar (see [Ui.searchTaps]); the screen filters
- * its own list with a [Query] of the text. A filled-in filter stays when coming back to the screen; the cross clears and closes it.
+ * its own list with a [Query] of the text, and offers the same text to the Search tab. A filled-in filter stays when coming back to the screen; the cross clears and closes it.
  */
 @UnstableApi
 @Composable
-fun FilterField(ui: Ui, value: String, onChange: (String) -> Unit) = FilterField(ui.searchTaps, { ui.searchTaps = it }, value, onChange)
+fun FilterField(ui: Ui, value: String, onChange: (String) -> Unit) {
+    FilterField(ui.searchTaps, { ui.searchTaps = it }, value, onChange)
+    // The same text in the whole library, for when what was looked for isn't in this list.
+    val q = value.trim()
+    if (q.isNotEmpty()) ListRow(Icons.Default.Search, "Search library for “$q”", null) { ui.searchLibrary(q) }
+}
 
 /** [FilterField] with its own count of search button taps, for the queue, which isn't a screen. */
 @Composable
