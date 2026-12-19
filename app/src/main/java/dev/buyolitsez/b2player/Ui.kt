@@ -212,20 +212,25 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             returnTo?.let { (t, size, from) -> if (t == tab && size == st.size) { tab = from; returnTo = null } }
             return true
         }
+        // Search opened from another screen goes straight back there, keeping its text.
+        if (tab == Tab.Search) searchFrom?.let { tab = it; searchFrom = null; return true }
         if (tab == Tab.Search && query.isNotEmpty()) { query = ""; return true }
         if (tab != startTab()) { tab = startTab(); return true }
         return false
     }
     /** Opens the Search tab at its field with the keyboard, from any screen or Now playing; [text] replaces the query. */
     fun searchLibrary(text: String? = null) {
+        if (tab != Tab.Search) searchFrom = tab
         nowOpen = false; queueOpen = false; selection = emptyList(); returnTo = null
         if (text != null) query = text
         stacks[Tab.Search] = listOf(Screen.Root)
         tab = Tab.Search
         searchTaps++
     }
+    /** The tab [searchLibrary] was opened from: back from the Search tab returns to it. */
+    private var searchFrom: Tab? = null
     fun selectTab(t: Tab) {
-        returnTo = null; selection = emptyList()
+        returnTo = null; searchFrom = null; selection = emptyList()
         searchTaps = if (t == Tab.Search) searchTaps + 1 else 0
         if (t == tab && stack().size > 1) stacks[t] = listOf(Screen.Root) else tab = t
     }
