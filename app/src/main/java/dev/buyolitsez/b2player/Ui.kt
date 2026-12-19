@@ -216,6 +216,14 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         if (tab != startTab()) { tab = startTab(); return true }
         return false
     }
+    /** Opens the Search tab at its field with the keyboard, from any screen or Now playing; [text] replaces the query. */
+    fun searchLibrary(text: String? = null) {
+        nowOpen = false; queueOpen = false; selection = emptyList(); returnTo = null
+        if (text != null) query = text
+        stacks[Tab.Search] = listOf(Screen.Root)
+        tab = Tab.Search
+        searchTaps++
+    }
     fun selectTab(t: Tab) {
         returnTo = null; selection = emptyList()
         searchTaps = if (t == Tab.Search) searchTaps + 1 else 0

@@ -305,6 +305,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
         is Screen.ArtistView, is Screen.GenreView, is Screen.FolderView, is Screen.PlaylistView, Screen.LikedView, Screen.Downloads -> true
         else -> false
     }
+    // Screens without a list to search in, where the search button opens the Search tab.
+    val searchesLibrary = screen == Screen.Root && ui.tab != Tab.Search || screen is Screen.AlbumView || screen == Screen.HistoryView || screen == Screen.ObsessionsView
     // Screens that follow the library's like filter.
     val likeFiltered = screen == Screen.Root || screen is Screen.AlbumView || screen is Screen.ArtistView || screen is Screen.GenreView ||
         screen is Screen.FolderView || screen is Screen.PlaylistView
@@ -338,6 +340,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                     navigationIcon = { if (stack.size > 1) IconButton({ ui.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
                     actions = {
                         if (hasFilter) IconButton({ ui.searchTaps++ }) { Icon(Icons.Default.Search, "Search in this list") }
+                        else if (searchesLibrary) IconButton({ ui.searchLibrary() }) { Icon(Icons.Default.Search, "Search library") }
                         // Tap: liked tracks only or everything; long press: tracks that aren't liked.
                         if (likeFiltered) {
                             val f = ui.libraryFilter
