@@ -122,6 +122,10 @@ class Remote(private val ui: Ui) {
     fun takeOver(h: Handoff) {
         // Read again on each look while it plays: once taken, [follow] keeps up with it here.
         if (h == seen) return
+        // Right after the app opens the player or the catalog may not be there yet: the next look tries again.
+        val c = ui.controller ?: return
+        val byId = app.catalog.value?.byId ?: return
+        val t = byId[h.trackId] ?: return
         seen = h
         // The computer sent away from (Arch, when Mac was picked): its pause does not hide that the other one plays.
         if (!h.playing && h.device == app.handoffs.stopping && h.device != active && System.currentTimeMillis() - app.handoffs.sentAt < 60_000) {
@@ -131,9 +135,6 @@ class Remote(private val ui: Ui) {
         }
         if (h.device == sending) { sending = null; note = null }
         if (h.playing) pausedOn = null
-        val c = ui.controller ?: return
-        val byId = app.catalog.value?.byId ?: return
-        val t = byId[h.trackId] ?: return
         if (ui.playing) {
             // Played on here from cmus a moment ago, and it wrote over that (its next track began): it is told again to stop.
             if (h.playing && h.from != "phone" && h.device == app.handoffs.stopping && System.currentTimeMillis() - app.handoffs.sentAt < 30_000) {
