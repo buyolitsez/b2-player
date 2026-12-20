@@ -6,6 +6,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -54,6 +58,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.Executors
 
 @UnstableApi
@@ -77,6 +82,7 @@ class PlaybackService : MediaSessionService() {
     private var retriedAuth = false
     private var skipped = 0   // tracks skipped in a row for an error, see onPlayerError
     private var switchedAt = 0L   // track change not yet audible, for the "Sound after" log line
+    private val cpu = CpuWatch()
 
     override fun onCreate() {
         super.onCreate()
@@ -168,6 +174,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }
             override fun onEvents(p: Player, events: Player.Events) {
+                cpu.events += events.size()
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
                     saveQueue(player)
                 }
@@ -295,8 +302,10 @@ class PlaybackService : MediaSessionService() {
     /** Counts a play once half the track or 4 minutes were heard (Last.fm rules; tracks under 30 s don't count). */
     private fun trackListening(player: ExoPlayer) = app.scope.launch(Dispatchers.Main) {
         var tick = 0
+        var seconds = 0
         while (true) {
             delay(1000)
+            if (++seconds % 60 == 0) cpu.check(player.isPlaying)?.let { AppLog.w("cpu", it); app.uploadLogs() }
             app.sleepAt.value?.let { at ->
                 val left = at - System.currentTimeMillis()
                 when {
@@ -481,6 +490,7 @@ class PlaybackService : MediaSessionService() {
     // foreground 10 min after a pause, and soon after that the system stops the service and the
     // notification goes with it. Swiping the app away from recents still stops a paused player.
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        cpu.notifications++
         super.onUpdateNotification(session, startInForegroundRequired || session.player.mediaItemCount > 0)
     }
 
@@ -516,6 +526,44 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+}
+
+/**
+ * The app's own CPU time, checked once a minute: a minute with more than a third of a core is logged as a warning with
+ * the busiest threads and what the player and its notification did, and the log goes to the bucket. For a drain like
+ * the night of 18.12, when the app used the most CPU for hours after the music stopped and the log said nothing.
+ */
+private class CpuWatch {
+    var events = 0
+    var notifications = 0
+    private var at = SystemClock.elapsedRealtime()
+    private var used = Process.getElapsedCpuTime()
+    private var threads = threadTimes()
+
+    /** The warning, if the minute since the last check was a busy one. */
+    fun check(playing: Boolean): String? {
+        val now = SystemClock.elapsedRealtime()
+        val ms = Process.getElapsedCpuTime() - used
+        val t = threadTimes()
+        val busy = ms * 3 > now - at
+        val text = if (!busy) null else {
+            val top = t.entries.map { (k, v) -> k.substringAfter(' ') to v - (threads[k] ?: 0) }.sortedByDescending { it.second }.take(4)
+            "${ms / 1000} s of CPU in ${(now - at) / 1000} s, ${if (playing) "playing" else "not playing"}: " +
+                top.joinToString { "${it.first} ${it.second / 1000.0} s" } + "; $events player events, $notifications notification updates"
+        }
+        at = now; used += ms; threads = t; events = 0; notifications = 0
+        return text
+    }
+
+    /** CPU ms of each thread of the app by "tid name", from /proc. */
+    private fun threadTimes(): Map<String, Long> {
+        val tick = 1000 / Os.sysconf(OsConstants._SC_CLK_TCK)
+        return File("/proc/self/task").listFiles().orEmpty().mapNotNull { dir ->
+            val stat = runCatching { File(dir, "stat").readText() }.getOrNull() ?: return@mapNotNull null
+            val f = stat.substringAfterLast(") ").split(' ')
+            "${dir.name} ${stat.substringAfter('(').substringBeforeLast(')')}" to (f[11].toLong() + f[12].toLong()) * tick
+        }.toMap()
+    }
 }
 
 /** Turns shuffle on or off, from the app and from the media controls; see PlaybackService.setShuffle. */
