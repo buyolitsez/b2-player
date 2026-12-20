@@ -39,9 +39,9 @@ private const val MIME = "audio/x-ape"
 @UnstableApi
 val extractorsFactory = object : ExtractorsFactory {
     val default = DefaultExtractorsFactory()
-    override fun createExtractors() = default.createExtractors().map(::fixedLength) + ApeExtractor()
+    override fun createExtractors() = default.createExtractors().map(::fixedLength).toTypedArray() + ApeExtractor()
     override fun createExtractors(uri: android.net.Uri, responseHeaders: Map<String, List<String>>) =
-        default.createExtractors(uri, responseHeaders).map(::fixedLength) + ApeExtractor()
+        default.createExtractors(uri, responseHeaders).map(::fixedLength).toTypedArray() + ApeExtractor()
 }
 
 /**
