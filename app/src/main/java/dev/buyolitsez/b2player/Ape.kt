@@ -20,10 +20,12 @@ import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.ForwardingExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.SeekPoint
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp3.Mp3Extractor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -37,9 +39,23 @@ private const val MIME = "audio/x-ape"
 @UnstableApi
 val extractorsFactory = object : ExtractorsFactory {
     val default = DefaultExtractorsFactory()
-    override fun createExtractors() = default.createExtractors() + ApeExtractor()
+    override fun createExtractors() = default.createExtractors().map(::fixedLength).toTypedArray() + ApeExtractor()
     override fun createExtractors(uri: android.net.Uri, responseHeaders: Map<String, List<String>>) =
-        default.createExtractors(uri, responseHeaders) + ApeExtractor()
+        default.createExtractors(uri, responseHeaders).map(::fixedLength).toTypedArray() + ApeExtractor()
+}
+
+/**
+ * An MP3 without a Xing header gets its length from the file size, and a few ms less once read to the end (the tag
+ * there is not audio). With the track repeated, the next round is loaded ahead and says the first length again, and the
+ * player started over, both lengths in turn: 70 % of a core for hours, the notification redrawn 5 times a second,
+ * and the sound stuck at the end of the track (the night of 18.12). The first length is kept.
+ */
+@UnstableApi
+private fun fixedLength(e: Extractor): Extractor = if (e !is Mp3Extractor) e else object : Extractor by e {
+    override fun init(output: ExtractorOutput) = e.init(object : ForwardingExtractorOutput(output) {
+        private var known = false
+        override fun seekMap(seekMap: SeekMap) { if (!known) { known = true; super.seekMap(seekMap) } }
+    })
 }
 
 /** APE files of version 3.98 and later (Monkey's Audio since 2004). */
