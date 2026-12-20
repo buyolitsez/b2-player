@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.delay
@@ -285,9 +286,12 @@ class Remote(private val ui: Ui) {
             val c = ui.controller ?: return
             val at = at()
             if (at == null) { handoff = null; return }
-            // after a restart the queue here is not prepared, and nothing loads until it is
-            if (c.playbackState == Player.STATE_IDLE) c.prepare()
-            if (ui.queueIds == takenIds && (at.first != shownIndex || abs(c.currentPosition - at.second) > 5000)) {
+            // after a restart the queue here is not prepared, and nothing loads until it is; not again after an error,
+            // which would be prepared and fail again 4 times a second
+            if (c.playbackState == Player.STATE_IDLE && c.playerError == null) c.prepare()
+            // a file shorter than the catalog says can't be sought to the computer's spot: no seeks on and on there
+            val behind = abs(c.currentPosition - at.second) > 5000 && (c.duration == C.TIME_UNSET || at.second < c.duration)
+            if (ui.queueIds == takenIds && (at.first != shownIndex || behind)) {
                 shownIndex = at.first
                 c.seekTo(at.first, at.second)
             }
