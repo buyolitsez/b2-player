@@ -289,8 +289,10 @@ class Remote(private val ui: Ui) {
             // after a restart the queue here is not prepared, and nothing loads until it is; not again after an error,
             // which would be prepared and fail again 4 times a second
             if (c.playbackState == Player.STATE_IDLE && c.playerError == null) c.prepare()
-            // a file shorter than the catalog says can't be sought to the computer's spot: no seeks on and on there
-            val behind = abs(c.currentPosition - at.second) > 5000 && (c.duration == C.TIME_UNSET || at.second < c.duration)
+            // a file that can't be sought in (an MP3 in the cache without its length) or is shorter than the catalog
+            // says never gets to the computer's spot: no seeks on and on there
+            val behind = abs(c.currentPosition - at.second) > 5000 && c.isCurrentMediaItemSeekable &&
+                (c.duration == C.TIME_UNSET || at.second < c.duration)
             if (ui.queueIds == takenIds && (at.first != shownIndex || behind)) {
                 shownIndex = at.first
                 c.seekTo(at.first, at.second)

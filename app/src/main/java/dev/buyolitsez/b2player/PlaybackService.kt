@@ -305,7 +305,8 @@ class PlaybackService : MediaSessionService() {
         var seconds = 0
         while (true) {
             delay(1000)
-            if (++seconds % 60 == 0) cpu.check(player.isPlaying)?.let { AppLog.w("cpu", it); app.uploadLogs() }
+            // not the first minute: the start is busy anyway
+            if (++seconds % 60 == 0) cpu.check(player.isPlaying)?.takeIf { seconds > 60 }?.let { AppLog.w("cpu", it); app.uploadLogs() }
             app.sleepAt.value?.let { at ->
                 val left = at - System.currentTimeMillis()
                 when {
