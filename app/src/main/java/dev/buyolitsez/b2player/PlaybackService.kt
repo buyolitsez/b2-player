@@ -52,12 +52,15 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -167,7 +170,11 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 val now = System.currentTimeMillis()
-                if (state == Player.STATE_BUFFERING && player.playWhenReady) bufferingSince = now
+                if (state == Player.STATE_BUFFERING && player.playWhenReady) {
+                    bufferingSince = now
+                    // The current track waits for the network: preloading the next ones would take its share.
+                    prefetching.forEach { it.cancel() }; prefetching = emptyList()
+                }
                 else if (bufferingSince > 0) {
                     val ms = now - bufferingSince; bufferingSince = 0
                     if (ms > 3000) AppLog.w("player", "Buffered ${ms / 1000} s on ${player.currentMediaItem?.mediaId}")
@@ -383,14 +390,20 @@ class PlaybackService : MediaSessionService() {
      * track is reloaded at the same place only if its file changes.
      */
     private fun switchFiles(player: ExoPlayer) = app.scope.launch(Dispatchers.Main) {
+        val lite = app.prefs.liteStreaming.value
         val n = player.mediaItemCount
         val old = (0 until n).map { player.getMediaItemAt(it) }
+        val cur0 = player.currentMediaItemIndex
         // Downloaded files are looked up for each track: too slow for the main thread with thousands of tracks.
         val items = withContext(Dispatchers.IO) {
             val downloaded = app.library.downloadedCheck()
             old.map { item -> track(item)?.let { app.library.mediaItem(it, downloaded = downloaded(it)) } ?: item }
         }
-        // The queue changed meanwhile: its new tracks already have the right files.
+        // The old file plays on meanwhile, as far as it has loaded.
+        items.getOrNull(cur0)?.localConfiguration?.uri?.takeIf { Library.isLite(it) && it != old[cur0].localConfiguration?.uri }
+            ?.let { uri -> track(old[cur0])?.let { warmLite(uri, it, player.currentPosition) } }
+        // Turned back meanwhile: that call switches. The queue changed: its new tracks already have the right files.
+        if (app.prefs.liteStreaming.value != lite) return@launch
         if (player.mediaItemCount != n || (0 until n).any { player.getMediaItemAt(it).mediaId != old[it].mediaId }) return@launch
         val changed = items.indices.filter { items[it].localConfiguration?.uri != old[it].localConfiguration?.uri }
         if (changed.isEmpty()) return@launch
@@ -422,6 +435,29 @@ class PlaybackService : MediaSessionService() {
                 return
             }
         }
+    }
+
+    /**
+     * Loads into the cache, at once, the parts of a light copy that the player reads to start it in the middle: its
+     * head, its last page (for the length) and the bytes about the place. An Ogg file has no table of places, so the
+     * player finds the place in five or six requests one after another; each opened in 2–5 s on a weak network, and a
+     * track turned Lite stayed silent for half a minute. From the cache they take no time.
+     */
+    private suspend fun warmLite(uri: android.net.Uri, t: Track, positionMs: Long) {
+        val size = t.liteSize
+        val total = t.album.tracks.filter { it.path == t.path }.maxOf { (it.start ?: 0.0) + it.duration }
+        if (size <= 0 || total <= 0) return
+        val at = (size * (((t.start ?: 0.0) + positionMs / 1000.0) / total)).toLong()
+        val parts = listOf(0L to 64L * 1024, size - 72 * 1024 to 72L * 1024, at - 128 * 1024 to 640L * 1024)
+        val writers = parts.map { (from, length) ->
+            val pos = from.coerceIn(0, size - 1)
+            CacheWriter(app.cachedB2Factory.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(minOf(length, size - pos)).build(), null, null)
+        }
+        val started = System.currentTimeMillis()
+        val jobs = writers.map { w -> app.scope.async(Dispatchers.IO) { runCatching { w.cache() } } }
+        // A network too weak even for this: the player tries on its own.
+        if (withTimeoutOrNull(20_000) { jobs.awaitAll() } == null) writers.forEach { it.cancel() }
+        AppLog.d("player", "Lite start of ${t.title} loaded in ${System.currentTimeMillis() - started} ms")
     }
 
     /** Debounced: remembers the queue and position so it survives app restarts. */
