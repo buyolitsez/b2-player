@@ -17,6 +17,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.PlatformQueue
 import androidx.media3.common.util.BitmapLoader
@@ -153,8 +154,10 @@ class PlaybackService : MediaSessionService() {
                 watchJob?.cancel()
                 if (isPlaying) watchJob = app.scope.launch(Dispatchers.Main) { watchComputers(player) }
             }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
                 AppLog.e("player", "${error.errorCodeName} on ${player.currentMediaItem?.mediaId}", error)
+                // The player took too long to release as the service ended: going on to the next track would start the service again, and the app crash.
+                if (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) return
                 // The saved B2 token can be revoked before it expires: sign in again and retry once.
                 val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
                 if (http?.responseCode == 401 && !retriedAuth) {
