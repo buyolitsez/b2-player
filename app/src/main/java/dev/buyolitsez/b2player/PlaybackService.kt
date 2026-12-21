@@ -399,23 +399,29 @@ class PlaybackService : MediaSessionService() {
             val downloaded = app.library.downloadedCheck()
             old.map { item -> track(item)?.let { app.library.mediaItem(it, downloaded = downloaded(it)) } ?: item }
         }
-        // The old file plays on meanwhile, as far as it has loaded.
-        items.getOrNull(cur0)?.localConfiguration?.uri?.takeIf { Library.isLite(it) && it != old[cur0].localConfiguration?.uri }
-            ?.let { uri -> track(old[cur0])?.let { warmLite(uri, it, player.currentPosition) } }
-        // Turned back meanwhile: that call switches. The queue changed: its new tracks already have the right files.
-        if (app.prefs.liteStreaming.value != lite) return@launch
-        if (player.mediaItemCount != n || (0 until n).any { player.getMediaItemAt(it).mediaId != old[it].mediaId }) return@launch
+        val liteUri = items.getOrNull(cur0)?.localConfiguration?.uri?.takeIf { Library.isLite(it) && it != old[cur0].localConfiguration?.uri }
+        // A track that stalls has nothing to play meanwhile: its loading stops, so as not to take the network from the
+        // light copy. One that plays goes on as far as it has loaded.
+        val stalled = liteUri != null && player.playbackState == Player.STATE_BUFFERING
+        if (stalled) player.stop()
+        if (liteUri != null) track(old[cur0])?.let { warmLite(liteUri, it, player.currentPosition) }
         val changed = items.indices.filter { items[it].localConfiguration?.uri != old[it].localConfiguration?.uri }
-        if (changed.isEmpty()) return@launch
+        // Turned back meanwhile: that call switches. The queue changed: its new tracks already have the right files.
+        if (app.prefs.liteStreaming.value != lite || changed.isEmpty() ||
+            player.mediaItemCount != n || (0 until n).any { player.getMediaItemAt(it).mediaId != old[it].mediaId }) {
+            if (stalled) player.prepare()
+            return@launch
+        }
         val cur = player.currentMediaItemIndex
         val pos = player.currentPosition
+        player.replaceMediaItems(cur + 1, n, items.subList(cur + 1, n))
+        player.replaceMediaItems(0, cur, items.subList(0, cur))
+        // Alone, so the player doesn't pass through the queue's first track on the way back.
         if (cur in changed) {
-            player.replaceMediaItems(0, n, items)
+            player.replaceMediaItem(cur, items[cur])
             player.seekTo(cur, pos)
-        } else {
-            player.replaceMediaItems(cur + 1, n, items.subList(cur + 1, n))
-            player.replaceMediaItems(0, cur, items.subList(0, cur))
         }
+        if (stalled) player.prepare()
         AppLog.i("player", "Lite ${app.prefs.liteStreaming.value}: ${changed.size} tracks switched")
     }
 
@@ -448,7 +454,8 @@ class PlaybackService : MediaSessionService() {
         val total = t.album.tracks.filter { it.path == t.path }.maxOf { (it.start ?: 0.0) + it.duration }
         if (size <= 0 || total <= 0) return
         val at = (size * (((t.start ?: 0.0) + positionMs / 1000.0) / total)).toLong()
-        val parts = listOf(0L to 64L * 1024, size - 72 * 1024 to 72L * 1024, at - 128 * 1024 to 640L * 1024)
+        // The player reads 18 KB of the head, the last 64 KB and, about the place, up to 100 KB on either side.
+        val parts = listOf(0L to 32L * 1024, size - 64 * 1024 to 64L * 1024, at - 96 * 1024 to 224L * 1024)
         val writers = parts.map { (from, length) ->
             val pos = from.coerceIn(0, size - 1)
             CacheWriter(app.cachedB2Factory.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(minOf(length, size - pos)).build(), null, null)
