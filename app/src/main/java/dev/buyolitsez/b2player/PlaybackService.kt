@@ -2,6 +2,7 @@ package dev.buyolitsez.b2player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -413,11 +414,13 @@ class PlaybackService : MediaSessionService() {
     /**
      * While this phone plays, also with the app in the background: a computer that started playing the session since
      * (its write names the phone as the device that stops) has the phone pause, so the two don't sound at once.
-     * The app, once open, shows what the computer plays.
+     * The app, once open, shows what the computer plays. On mobile data it looks once a minute: a request every 5 s
+     * never lets the modem sleep, also while a downloaded track plays, and away from home the computer rarely takes over.
      */
     private suspend fun watchComputers(player: Player) {
+        val cm = getSystemService(ConnectivityManager::class.java)
         while (true) {
-            delay(5000)
+            delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
             if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
@@ -516,7 +519,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        // Play stays on at the end of the queue and after an error, with nothing playing.
+        if (p == null || !p.playWhenReady || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE) stopSelf()
     }
 
     override fun onDestroy() {

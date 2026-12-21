@@ -153,7 +153,7 @@ class MainActivity : ComponentActivity() {
                     if (System.currentTimeMillis() >= ui.remote.nextCheck(last)) {
                         last = System.currentTimeMillis()
                         runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }
-                            .onSuccess { h -> h?.let(ui.remote::takeOver) }.onFailure { AppLog.w("handoff", "Now playing fetch failed", it) }
+                            .onSuccess { h -> h?.let(ui.remote::takeOver) }.onFailure { if (!isNetworkError(it)) AppLog.w("handoff", "Now playing fetch failed", it) }
                     }
                     delay(1000)
                 }
