@@ -400,11 +400,17 @@ class PlaybackService : MediaSessionService() {
             old.map { item -> track(item)?.let { app.library.mediaItem(it, downloaded = downloaded(it)) } ?: item }
         }
         val liteUri = items.getOrNull(cur0)?.localConfiguration?.uri?.takeIf { Library.isLite(it) && it != old[cur0].localConfiguration?.uri }
-        // A track that stalls has nothing to play meanwhile: its loading stops, so as not to take the network from the
-        // light copy. One that plays goes on as far as it has loaded.
-        val stalled = liteUri != null && player.playbackState == Player.STATE_BUFFERING
-        if (stalled) player.stop()
-        if (liteUri != null) track(old[cur0])?.let { warmLite(liteUri, it, player.currentPosition) }
+        // The old file plays on meanwhile, as far as it has loaded. Once it stalls, its loading stops, so as not to take
+        // the network from the light copy.
+        var stalled = false
+        if (liteUri != null) track(old[cur0])?.let { t ->
+            val watch = launch {
+                while (player.playbackState != Player.STATE_BUFFERING) delay(200)
+                stalled = true; player.stop()
+            }
+            warmLite(liteUri, t, player.currentPosition)
+            watch.cancel()
+        }
         val changed = items.indices.filter { items[it].localConfiguration?.uri != old[it].localConfiguration?.uri }
         // Turned back meanwhile: that call switches. The queue changed: its new tracks already have the right files.
         if (app.prefs.liteStreaming.value != lite || changed.isEmpty() ||
@@ -454,11 +460,13 @@ class PlaybackService : MediaSessionService() {
         val total = t.album.tracks.filter { it.path == t.path }.maxOf { (it.start ?: 0.0) + it.duration }
         if (size <= 0 || total <= 0) return
         val at = (size * (((t.start ?: 0.0) + positionMs / 1000.0) / total)).toLong()
-        // The player reads 18 KB of the head, the last 64 KB and, about the place, up to 100 KB on either side.
-        val parts = listOf(0L to 32L * 1024, size - 64 * 1024 to 64L * 1024, at - 96 * 1024 to 224L * 1024)
+        // The player reads 18 KB of the head, the last 64 KB and, about the place, up to 100 KB on either side. The last
+        // part is read to the end, so the cache learns the file's length: without it the player can't seek in the file.
+        val parts = listOf(0L to 32L * 1024, at - 96 * 1024 to 224L * 1024, size - 64 * 1024 to C.LENGTH_UNSET.toLong())
         val writers = parts.map { (from, length) ->
             val pos = from.coerceIn(0, size - 1)
-            CacheWriter(app.cachedB2Factory.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(minOf(length, size - pos)).build(), null, null)
+            val spec = DataSpec.Builder().setUri(uri).setPosition(pos).setLength(if (length < 0) length else minOf(length, size - pos)).build()
+            CacheWriter(app.cachedB2Factory.createDataSource(), spec, null, null)
         }
         val started = System.currentTimeMillis()
         val jobs = writers.map { w -> app.scope.async(Dispatchers.IO) { runCatching { w.cache() } } }
