@@ -462,9 +462,9 @@ class PlaybackService : MediaSessionService() {
         val at = (size * (((t.start ?: 0.0) + positionMs / 1000.0) / total)).toLong()
         // The player reads 18 KB of the head, the last 64 KB and, about the place, up to 100 KB on either side. The last
         // part is read to the end, so the cache learns the file's length: without it the player can't seek in the file.
-        val place = (at - 96 * 1024).coerceAtLeast(0)
+        val place = (at - 96 * 1024).takeIf { it > 32 * 1024 } ?: 0L
         val parts = listOfNotNull(
-            (0L to 32L * 1024).takeIf { place > 32 * 1024 }, place to 224L * 1024, size - 64 * 1024 to C.LENGTH_UNSET.toLong(),
+            (0L to 32L * 1024).takeIf { place > 0 }, place to at + 128 * 1024 - place, size - 64 * 1024 to C.LENGTH_UNSET.toLong(),
         )
         val writers = parts.map { (from, length) ->
             val pos = from.coerceIn(0, size - 1)
@@ -473,8 +473,11 @@ class PlaybackService : MediaSessionService() {
         }
         val started = System.currentTimeMillis()
         val jobs = writers.map { w -> app.scope.async(Dispatchers.IO) { runCatching { w.cache() } } }
-        // A network too weak even for this: the player tries on its own.
-        if (withTimeoutOrNull(20_000) { jobs.awaitAll() } == null) writers.forEach { it.cancel() }
+        // A network too weak even for this: the player tries on its own, once what was loaded is in the cache.
+        if (withTimeoutOrNull(20_000) { jobs.awaitAll() } == null) {
+            writers.forEach { it.cancel() }
+            withTimeoutOrNull(3000) { jobs.awaitAll() }
+        }
         AppLog.d("player", "Lite start of ${t.title} loaded in ${System.currentTimeMillis() - started} ms")
     }
 
