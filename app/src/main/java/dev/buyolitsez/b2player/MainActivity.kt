@@ -71,6 +71,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
 import androidx.work.WorkManager
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -153,7 +154,11 @@ class MainActivity : ComponentActivity() {
                     if (System.currentTimeMillis() >= ui.remote.nextCheck(last)) {
                         last = System.currentTimeMillis()
                         runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }
-                            .onSuccess { h -> h?.let(ui.remote::takeOver) }.onFailure { if (!isNetworkError(it)) AppLog.w("handoff", "Now playing fetch failed", it) }
+                            .onSuccess { h -> h?.let(ui.remote::takeOver) }
+                            .onFailure { e ->
+                                if (e is CancellationException) throw e  // the app left the screen
+                                if (!isNetworkError(e)) AppLog.w("handoff", "Now playing fetch failed", e)
+                            }
                     }
                     delay(1000)
                 }
