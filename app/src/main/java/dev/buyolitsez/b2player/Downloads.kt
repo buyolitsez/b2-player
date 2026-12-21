@@ -262,8 +262,11 @@ class Covers(private val app: App) {
 
     private fun file(key: String) = File(dir, key.substringAfterLast('/'))
 
-    /** The cover on disk for a b2:// artwork URI, so the notification doesn't fetch it again. */
-    fun localUri(artwork: Uri): Uri? = artwork.takeIf { it.scheme == "b2" }?.path?.let { file(it) }?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
+    /** The cover of a b2:// artwork URI on disk, fetched if it isn't there yet. Blocks. */
+    fun fetch(artwork: Uri): File {
+        val key = artwork.path!!.removePrefix("/")
+        return file(key).also { if (!it.exists()) app.b2.download(key, it) }
+    }
 
     private fun fetch(key: String, f: File): Boolean = f.exists() || runCatching { app.b2.download(key, f) }.isSuccess
 }
