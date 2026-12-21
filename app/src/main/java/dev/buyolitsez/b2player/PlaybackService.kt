@@ -462,7 +462,10 @@ class PlaybackService : MediaSessionService() {
         val at = (size * (((t.start ?: 0.0) + positionMs / 1000.0) / total)).toLong()
         // The player reads 18 KB of the head, the last 64 KB and, about the place, up to 100 KB on either side. The last
         // part is read to the end, so the cache learns the file's length: without it the player can't seek in the file.
-        val parts = listOf(0L to 32L * 1024, at - 96 * 1024 to 224L * 1024, size - 64 * 1024 to C.LENGTH_UNSET.toLong())
+        val place = (at - 96 * 1024).coerceAtLeast(0)
+        val parts = listOfNotNull(
+            (0L to 32L * 1024).takeIf { place > 32 * 1024 }, place to 224L * 1024, size - 64 * 1024 to C.LENGTH_UNSET.toLong(),
+        )
         val writers = parts.map { (from, length) ->
             val pos = from.coerceIn(0, size - 1)
             val spec = DataSpec.Builder().setUri(uri).setPosition(pos).setLength(if (length < 0) length else minOf(length, size - pos)).build()
