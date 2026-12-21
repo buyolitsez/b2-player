@@ -167,7 +167,11 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlaybackStateChanged(state: Int) {
                 val now = System.currentTimeMillis()
-                if (state == Player.STATE_BUFFERING && player.playWhenReady) bufferingSince = now
+                if (state == Player.STATE_BUFFERING && player.playWhenReady) {
+                    bufferingSince = now
+                    // The current track waits for the network: preloading the next ones would take its share.
+                    prefetching.forEach { it.cancel() }; prefetching = emptyList()
+                }
                 else if (bufferingSince > 0) {
                     val ms = now - bufferingSince; bufferingSince = 0
                     if (ms > 3000) AppLog.w("player", "Buffered ${ms / 1000} s on ${player.currentMediaItem?.mediaId}")
@@ -396,12 +400,12 @@ class PlaybackService : MediaSessionService() {
         if (changed.isEmpty()) return@launch
         val cur = player.currentMediaItemIndex
         val pos = player.currentPosition
+        player.replaceMediaItems(cur + 1, n, items.subList(cur + 1, n))
+        player.replaceMediaItems(0, cur, items.subList(0, cur))
+        // Alone, so the player doesn't pass through the queue's first track on the way back.
         if (cur in changed) {
-            player.replaceMediaItems(0, n, items)
+            player.replaceMediaItem(cur, items[cur])
             player.seekTo(cur, pos)
-        } else {
-            player.replaceMediaItems(cur + 1, n, items.subList(cur + 1, n))
-            player.replaceMediaItems(0, cur, items.subList(0, cur))
         }
         AppLog.i("player", "Lite ${app.prefs.liteStreaming.value}: ${changed.size} tracks switched")
     }
