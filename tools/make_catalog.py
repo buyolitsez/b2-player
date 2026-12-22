@@ -409,6 +409,23 @@ def keep_bucket_only(out_albums, root, previous, bucket_files, lyrics_dir, old_l
     print(f"kept from the bucket: {kept} tracks")
 
 
+def fill_gaps(albums, path, covers_dir):
+    """Fills the genre and year that the files' tags lack from a table of "album id<TAB>genre<TAB>year"
+    lines (more columns are notes), and the cover of a bucket-only album from a thumbnail put in covers_dir."""
+    table = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            table = {row[0]: row[1:3] for row in (line.rstrip("\n").split("\t") for line in fh) if len(row) >= 3}
+    for al in albums:
+        genre, year = table.get(al["id"], ("", ""))
+        if genre and not al.get("genre"):
+            al["genre"] = genre
+        if year and not al.get("year"):
+            al["year"] = int(year)
+        if not al.get("cover") and os.path.exists(os.path.join(covers_dir, al["id"] + ".jpg")):
+            al["cover"] = f"covers/{al['id']}.jpg"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--music", default=os.path.expanduser("~/Music"))
@@ -416,6 +433,8 @@ def main():
     ap.add_argument("--out", default=os.path.expanduser("~/.cache/b2-player"))
     ap.add_argument("--previous", help="the catalog.json.gz published before")
     ap.add_argument("--bucket-files", help="file list of music/ in the bucket (rclone lsf -R --files-only)")
+    ap.add_argument("--album-tags", default=os.path.expanduser("~/.config/b2-player/album-tags.tsv"),
+                    help="genres and years for albums whose files have none")
     ap.add_argument("only", nargs="*", help="limit to these subfolders of --music (for tests)")
     a = ap.parse_args()
 
@@ -561,6 +580,7 @@ def main():
     if a.previous and a.bucket_files and not a.only:
         keep_bucket_only(out_albums, root, a.previous, a.bucket_files, lyrics_dir, old_lyrics)
     merge_discs(out_albums, lyrics_dir)
+    fill_gaps(out_albums, a.album_tags, covers_dir)
     unify_artist_case(out_albums)
     out_albums.sort(key=lambda x: (x["artist"].lower(), x["year"] or 0, x["title"].lower()))
     catalog = {"version": 1, "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),

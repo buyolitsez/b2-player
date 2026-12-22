@@ -98,6 +98,9 @@ as a new line in the same format and then reads it back like the others. Unmatch
 - fixes cp1251 tags that were written as latin1;
 - splits "one file + CUE" rips into tracks (`start` + `duration`, clipped in the player);
 - the cover is a cover/folder/front file in the folder, otherwise the first image, otherwise the embedded one;
+- an album whose files have no genre or year takes them from `~/.config/b2-player/album-tags.tsv`
+  (`album-id<TAB>genre<TAB>year`, more columns are notes); tags in the files win. Filling them there doesn't
+  change the files, so nothing is uploaded, encoded or downloaded again;
 - if the `--favourites` folder exists (`~/Favourite Music` by default), marks tracks that are also in it
   as liked and writes the ones it can't match to `unmatched-favourites.txt`. Handy if favourites used to be
   copied into a separate folder; that folder is not uploaded.
