@@ -9,11 +9,11 @@ alike have vectors close to each other. OUT/sound.bin holds them all: a line of 
 Tracks already in OUT/sound.bin are kept, ones gone from the catalog are dropped, so a
 run after new albums does only those, and an interrupted run goes on where it stopped.
 
---source is the bucket's root, a folder or a URL. ffmpeg reads only the pieces it needs,
-from the lite copy when there is one:
+--source is the bucket's root, a folder or a URL. ffmpeg reads only the pieces it needs, from the
+lite copy when there is one. A few new albums can be read from a mount of the bucket; the whole
+library is four times faster downloaded first (rclone copy, 77 GB) than read over rclone serve http:
 
-  rclone serve http b2music:buyolitsez-music --read-only --addr 127.0.0.1:8765 &
-  tools/make_sound.py --source http://127.0.0.1:8765
+  tools/make_sound.py --source ~/b2music
 
 Needs ffmpeg and the Python packages torch, transformers and numpy.
 """
