@@ -485,7 +485,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                         }
                                         // the whole library, or all liked tracks, can be built again for Recently played
                                         val source = when (ui.libraryFilter) { LikeFilter.All -> "library"; LikeFilter.Liked -> "liked"; else -> "" }
-                                        if (ui.section != LibrarySection.Recent) {
+                                        if (ui.section != LibrarySection.Recent && ui.section != LibrarySection.Discover) {
                                             SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) {
                                                 ui.play(shown(), shuffled = true, name = "All ${ui.section.name.lowercase()}", source = source)
                                             }
@@ -498,6 +498,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                     }
                                     when (ui.section) {
                                         LibrarySection.Recent -> RecentTab(ui, full)
+                                        LibrarySection.Discover -> DiscoverTab(ui, full)
                                         LibrarySection.Albums -> AlbumsTab(ui, c)
                                         LibrarySection.Tracks -> TracksTab(ui, c)
                                         LibrarySection.Artists -> ArtistsTab(ui, c)
