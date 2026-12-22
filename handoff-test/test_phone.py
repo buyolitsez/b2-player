@@ -1,0 +1,125 @@
+"""Playback between the phone and the computers."""
+from conftest import DAY, NOW, from_device, plays, stops, until, written
+from library import FIRST, LIKED, LONG, SECOND
+
+
+def shows(phone, text):
+    until(f"the phone shows {text}", lambda: phone.ui(textContains=text).exists)
+
+
+def test_play_here_stops_the_computer(bucket, mac, arch, phone):
+    arch.play(FIRST[2])
+    plays(arch, FIRST[2])
+    arch.command("seek 60")
+    arch.pause()  # a seek alone is not written
+    arch.resume()
+    shows(phone, "Playing on Arch")
+    phone.play_on("This phone")
+    plays(phone, FIRST[2], 65)
+    stops(arch)
+    h = written(bucket, "phone")
+    assert h["past"] + h["queue"] == FIRST
+
+
+def test_play_on_a_computer_and_on_the_other(bucket, mac, arch, phone):
+    phone.play_album("Second")
+    plays(phone, SECOND[0])
+    phone.play_on("Arch")
+    plays(arch, SECOND[0])
+    stops(phone)
+    phone.play_on("Mac")
+    plays(mac, SECOND[0])
+    stops(arch)
+    h = written(bucket, "mac")
+    assert h["past"] + h["queue"] == SECOND
+
+
+def test_buttons_act_on_the_computer(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.play_on("Mac")
+    plays(mac, FIRST[0])
+    stops(phone)
+    phone.tap("Next track")
+    plays(mac, FIRST[1])
+    phone.tap("Pause")
+    stops(mac)
+    phone.tap("Play")
+    plays(mac, FIRST[1])
+    assert not phone.state()[0]
+
+
+def test_play_on_the_phone_a_day_later(bucket, mac, phone):
+    from_device(bucket, "mac", FIRST[3:], FIRST[:3], position=100, age=DAY)
+    shows(phone, "First 004")
+    phone.tap("Play")
+    plays(phone, FIRST[3], 100)
+    assert not mac.state()[0]
+
+
+def test_play_on_the_computer_what_the_phone_paused(bucket, mac, phone):
+    mac.play(SECOND[0])
+    plays(mac, SECOND[0])
+    written(bucket, "mac")
+    mac.pause()
+    written(bucket, "mac", playing=False)
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.tap("Pause")
+    written(bucket, "phone", playing=False)
+    mac.resume()
+    plays(mac, FIRST[0])
+
+
+def test_a_long_shuffled_queue_goes_whole(bucket, mac, phone):
+    phone.play_album("Long", "Shuffle")
+    h = written(bucket, "phone")
+    assert len(h["queue"]) == 200 and h["queue"] != LONG[:200]
+    phone.play_on("Mac")
+    plays(mac, h["track"])
+    stops(phone)
+    until("the whole queue is written", lambda: (m := bucket.get_json(NOW))["device"] == "mac" and m["queue"] == h["queue"] and m["shuffle"])
+    mac.command("player-next")
+    plays(mac, h["queue"][1])
+
+
+def test_a_filtered_queue_goes_whole(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.now_playing()
+    phone.ui(text="Next").click()
+    phone.ui(text="Liked").click()
+    liked = [t for t in FIRST if t in LIKED]
+    until("only the liked tracks are left", lambda: phone.ui(textContains=f"1 of {len(liked)}").exists)
+    phone.ui.press("back")
+    phone.play_on("Mac")
+    plays(mac, FIRST[0])
+    stops(phone)
+    assert written(bucket, "mac")["queue"] == liked
+    mac.command("player-next")
+    plays(mac, liked[1])
+
+
+def test_play_from_the_shade_stops_the_computer(bucket, arch, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.tap("Pause")
+    written(bucket, "phone", playing=False)
+    phone.home()
+    arch.keys("R")
+    plays(arch, FIRST[0])
+    phone.play_from_shade()
+    plays(phone, FIRST[0])
+    stops(arch)
+    assert phone.state()[0]
+
+
+def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    written(bucket, "phone")
+    phone.home()
+    mac.play(SECOND[2])
+    plays(mac, SECOND[2])
+    stops(phone)
+    assert mac.state()[0]

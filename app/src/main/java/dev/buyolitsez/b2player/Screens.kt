@@ -464,7 +464,7 @@ fun PlayButtons(
         }
         if (count) Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         Spacer(Modifier.weight(1f))
-        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp) { ui.play(tracks, shuffled = true, name = title, source = source) }
+        SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp, description = "Shuffle") { ui.play(tracks, shuffled = true, name = title, source = source) }
         Box(
             Modifier.padding(start = 4.dp).size(56.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary).clickable { ui.play(tracks, name = title, source = source) },
             Alignment.Center,

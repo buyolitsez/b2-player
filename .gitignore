@@ -6,3 +6,4 @@ local.properties
 .DS_Store
 .kotlin/
 __pycache__/
+handoff-test/screens/

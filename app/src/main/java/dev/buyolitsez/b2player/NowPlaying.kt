@@ -139,12 +139,12 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                 Modifier.weight(1f).clickable { length.set(!length.value) }, style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp) { ui.toggleShuffle() }
-            SmallIcon(Icons.Default.SkipPrevious, white, 40.dp) { c.seekToPrevious() }
+            SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp, description = "Shuffle") { ui.toggleShuffle() }
+            SmallIcon(Icons.Default.SkipPrevious, white, 40.dp, description = "Previous") { c.seekToPrevious() }
             Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { ui.remote.togglePlay(c) }, Alignment.Center) {
-                Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(38.dp), tint = Color.Black)
+                Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, if (ui.remote.soundOn) "Pause" else "Play", Modifier.size(38.dp), tint = Color.Black)
             }
-            SmallIcon(Icons.Default.SkipNext, white, 40.dp) { c.seekToNextMediaItem() }
+            SmallIcon(Icons.Default.SkipNext, white, 40.dp, description = "Next track") { c.seekToNextMediaItem() }
             SmallIcon(
                 if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                 if (ui.repeat != Player.REPEAT_MODE_OFF) accent else Color(0xFFC9C9C9), 24.dp,
@@ -291,7 +291,7 @@ fun MiniPlayer(ui: Ui, cat: Catalog?) {
             if (ui.liked(t)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, 22.dp) { ui.toggleLike(t) }
         Box(Modifier.size(44.dp).clip(CircleShape).clickable { c?.let { ui.remote.togglePlay(it) } }, Alignment.Center) {
             if (c != null) MiniProgress(ui, c, t)
-            Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+            Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, if (ui.remote.soundOn) "Pause" else "Play", Modifier.size(20.dp))
         }
     }
 }
