@@ -2,9 +2,9 @@ package dev.buyolitsez.b2player
 
 import kotlin.random.Random
 
-/** What the Discover section offers from the library; each list is in the order to show it. */
+/** What the Discover section offers from the library; each list is in the order to show it. All but [fresh] have an artist once. */
 class Suggestions(
-    /** Liked tracks not played lately, at most one per album. */
+    /** Liked tracks not played lately. */
     val likes: List<Track>,
     /** Albums added lately that haven't been played or rated. */
     val fresh: List<Album>,
@@ -24,12 +24,15 @@ fun suggest(cat: Catalog, plays: List<Play>, isLiked: (Track) -> Boolean, rating
     val goodArtists = good.mapTo(HashSet()) { it.artist.lowercase() }
     val fresh = new.filter { it.added * 1000 > now - 30 * DAY_MS }.sortedByDescending { it.added }.take(SHOWN)
     // Each item draws its own number, so one that leaves (played, unliked) doesn't reshuffle the rest.
-    fun <T> List<T>.pick(id: (T) -> String) = sortedBy { Random(id(it).hashCode() * 31L + day).nextInt() }
+    // One per artist: otherwise an artist with a hundred likes fills the list.
+    fun <T> List<T>.pick(id: (T) -> String, artist: (T) -> String) =
+        sortedBy { Random(id(it).hashCode() * 31L + day).nextInt() }.distinctBy { artist(it).lowercase() }
+    fun List<Album>.pick() = pick({ it.id }, { it.artist }).take(SHOWN)
     return Suggestions(
-        likes = cat.tracks.filter { isLiked(it) && it !in lately }.pick { it.id }.distinctBy { it.album }.take(50),
+        likes = cat.tracks.filter { isLiked(it) && it !in lately && it.duration >= 30 }.pick({ it.id }, { it.album.artist }).take(50),
         fresh = fresh,
-        loved = good.filter { it !in listened }.pick { it.id }.take(SHOWN),
-        unheard = (new - fresh.toSet()).filter { it.artist.lowercase() in goodArtists }.pick { it.id }.take(SHOWN),
+        loved = good.filter { it !in listened }.pick(),
+        unheard = (new - fresh.toSet()).filter { it.artist.lowercase() in goodArtists }.pick(),
     )
 }
 

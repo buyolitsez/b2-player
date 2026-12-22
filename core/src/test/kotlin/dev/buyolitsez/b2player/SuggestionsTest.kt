@@ -14,9 +14,9 @@ class SuggestionsTest {
 
     @Test fun whatWasPlayedLatelyIsLeftOut() {
         val cat = Catalog(listOf(
-            album("best", "A"), album("best heard", "A"), album("one track heard", "A"),
-            album("unheard", "a"), album("unheard, other artist", "B"),
-            album("new", "A", 3), album("new heard", "A", 3),
+            album("best", "A"), album("best heard", "A"), album("one track heard", "B"),
+            album("unheard", "a"), album("unheard, other artist", "C"),
+            album("new", "D", 3), album("new heard", "A", 3),
         ))
         val ratings = mapOf("best" to 9.0, "best heard" to 8.0, "one track heard" to 8.0)
         val plays = listOf("best heard/1", "best heard/2", "one track heard/1", "new heard/1").map { Play(it, now - day) } +
@@ -25,6 +25,7 @@ class SuggestionsTest {
         assertEquals(setOf("best", "one track heard"), s.loved.map { it.id }.toSet())
         assertEquals(listOf("new"), s.fresh.map { it.id })
         assertEquals(listOf("unheard"), s.unheard.map { it.id })
-        assertEquals(setOf("best", "unheard", "unheard, other artist", "new"), s.likes.map { it.album.id }.toSet())
+        // "A" and "a" are one artist, who comes once.
+        assertEquals(listOf("a", "c", "d"), s.likes.map { it.album.artist.lowercase() }.sorted())
     }
 }
