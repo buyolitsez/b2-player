@@ -417,7 +417,8 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * While this phone plays, also with the app in the background: a computer that started playing the session since
-     * (its write names the phone as the device that stops) has the phone pause, so the two don't sound at once.
+     * (it wrote after this phone did; only the first track it plays names the phone as the device that stops) has the
+     * phone pause, so the two don't sound at once.
      * The app, once open, shows what the computer plays. On mobile data it looks once a minute: a request every 5 s
      * never lets the modem sleep, also while a downloaded track plays, and away from home the computer rarely takes over.
      */
@@ -426,7 +427,7 @@ class PlaybackService : MediaSessionService() {
         while (true) {
             delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
-            if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
+            if (h != null && h.playing && !app.handoffs.toldToStop(h.device) && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
                 pauseTaken(player)
                 return

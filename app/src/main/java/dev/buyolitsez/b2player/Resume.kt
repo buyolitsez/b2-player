@@ -74,7 +74,7 @@ class Handoffs(private val app: App) {
                     val o = runCatching { b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()) } }.getOrNull()
                     val device = o?.optString("device")
                     if (o != null && device != "phone" && o.optBoolean("playing")) {
-                        if (onTaken != null && o.optString("from") == "phone" && o.getLong("time") > written) {
+                        if (onTaken != null && o.getLong("time") > written && !toldToStop(device!!)) {
                             AppLog.i("handoff", "Next track not written: $device plays now")
                             prefs.edit().putLong("written", written).apply()
                             return@runCatching onTaken()
@@ -92,6 +92,12 @@ class Handoffs(private val app: App) {
             }.onFailure { AppLog.w("handoff", "Now playing upload failed", it) }
         }
     }
+
+    /**
+     * The phone played on from [device] a moment ago, and what it wrote since is its next track, begun before it saw
+     * that: not a take-over from the phone.
+     */
+    fun toldToStop(device: String) = device == stopping && System.currentTimeMillis() - sentAt < 30_000
 
     /**
      * Reads the bucket copy; off the main thread. One still playing there is taken over again on each
@@ -157,7 +163,7 @@ class Remote(private val ui: Ui) {
         if (h.playing) pausedOn = null
         if (ui.playing) {
             // Played on here from cmus a moment ago, and it wrote over that (its next track began): it is told again to stop.
-            if (h.playing && h.from != "phone" && h.device == app.handoffs.stopping && System.currentTimeMillis() - app.handoffs.sentAt < 30_000) {
+            if (h.playing && h.from != "phone" && app.handoffs.toldToStop(h.device)) {
                 app.handoffs.from = h.device
                 app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true)
             }
