@@ -104,12 +104,14 @@ def world(tmp_path_factory, request):
     (folder / "music").mkdir()
     library.fill(bucket, folder / "music")
     port = fake_b2.serve(bucket)
-    sound = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--load=module-null-sink",
+    sound = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--load=module-null-sink",
                               f"--load=module-native-protocol-unix socket={folder}/pulse"], stderr=subprocess.DEVNULL)
+    until("the sound server runs", (folder / "pulse").exists)
     cmus = Path(request.config.getoption("--cmus")).resolve()
     computers = [Computer(name, folder, cmus, folder / "music", port) for name in ("mac", "arch")]
     yield bucket, computers, port
-    sound.kill()
+    sound.terminate()
+    sound.wait()
 
 
 @pytest.fixture(scope="session")

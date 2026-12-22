@@ -35,13 +35,19 @@ class Phone:
         for tables in ("iptables", "ip6tables"):
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
         # Wi-Fi as at home: on a metered network the app in the background looks for the computers only once a minute.
-        self.shell("svc data disable; cmd netpolicy set metered-network AndroidWifi false")
+        self.shell("svc wifi enable; svc data disable")
+        print(self.shell("cmd netpolicy list wifi-networks; settings get global mobile_data; dumpsys connectivity | grep -E 'Active default network|NetworkAgentInfo' | cut -c1-900; true"))
+        for line in self.shell("cmd netpolicy list wifi-networks").splitlines():
+            print(line, self.shell(f"cmd netpolicy set metered-network '{line.rsplit(';', 1)[0]}' false 2>&1; true"))
+        print(self.shell("cmd netpolicy list wifi-networks; dumpsys connectivity | grep -oE 'Active default network.*|NOT_METERED'; true"))
         self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
 
     def shell(self, command, data=None):
-        return subprocess.run(["adb", "shell", command], input=data, check=True, capture_output=True, text=True).stdout
+        r = subprocess.run(["adb", "shell", command], input=data, capture_output=True, text=True)
+        assert r.returncode == 0, f"{command}: {r.stdout}{r.stderr}"
+        return r.stdout
 
     def start(self):
         """The app as newly installed, signed in, on the screen."""
