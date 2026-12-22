@@ -23,6 +23,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +56,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.IntentCompat
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -69,6 +74,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.work.WorkManager
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CancellationException
@@ -476,7 +482,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                                 if (chips.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(UiColor.Transparent, UiColor.Black), 0f, w), blendMode = BlendMode.DstIn)
                                             }.horizontalScroll(chips).padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) { LibrarySection.entries.forEach { s -> Pill(s.name, active = s == ui.section) { ui.showSection(s) } } }
+                                        ) { LibrarySection.entries.forEach { SectionChip(ui, it) } }
                                         // What the open view lists, with its sort and period, in order or shuffled.
                                         fun shown() = when (ui.section) {
                                             LibrarySection.Albums -> sortAlbums(ui, c.albums).flatMap { it.tracks }
@@ -544,4 +550,16 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
     TrackInfoDialog(ui)
     UpdateDialog(ui.app.updates)
     TrackSheet(ui)
+}
+
+/** A Library section in the row above its list. The chosen one scrolls into view, clear of the fade at the row's edges. */
+@OptIn(ExperimentalFoundationApi::class)
+@UnstableApi
+@Composable
+private fun SectionChip(ui: Ui, s: LibrarySection) {
+    val requester = remember { BringIntoViewRequester() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val fade = with(LocalDensity.current) { 40.dp.toPx() }
+    if (s == ui.section) LaunchedEffect(size) { requester.bringIntoView(Rect(-fade, 0f, size.width + fade, size.height.toFloat())) }
+    Box(Modifier.bringIntoViewRequester(requester).onSizeChanged { size = it }) { Pill(s.name, active = s == ui.section) { ui.showSection(s) } }
 }
