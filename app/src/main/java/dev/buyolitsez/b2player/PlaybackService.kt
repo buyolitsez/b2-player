@@ -147,7 +147,8 @@ class PlaybackService : MediaSessionService() {
                 switchedAt = if (player.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) 0 else System.currentTimeMillis()
                 listenedMs = 0; counted = false; startedAt = System.currentTimeMillis()
                 if (player.isPlaying) { sendNowPlaying(item); prefetch(player) }
-                if (player.playWhenReady && item != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), 0, true)
+                if (player.playWhenReady && item != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), 0, true,
+                    onTaken = if (finished) ({ app.scope.launch(Dispatchers.Main) { pauseTaken(player) } }) else null)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (player.currentMediaItem != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), player.currentPosition, playWhenReady)
@@ -441,7 +442,8 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * While this phone plays, also with the app in the background: a computer that started playing the session since
-     * (its write names the phone as the device that stops) has the phone pause, so the two don't sound at once.
+     * (it wrote after this phone did; only the first track it plays names the phone as the device that stops) has the
+     * phone pause, so the two don't sound at once.
      * The app, once open, shows what the computer plays. On mobile data it looks once a minute: a request every 5 s
      * never lets the modem sleep, also while a downloaded track plays, and away from home the computer rarely takes over.
      */
@@ -450,13 +452,19 @@ class PlaybackService : MediaSessionService() {
         while (true) {
             delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
-            if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
+            if (h != null && h.playing && !app.handoffs.toldToStop(h.device) && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
-                app.handoffs.quiet = true
-                player.pause()
+                pauseTaken(player)
                 return
             }
         }
+    }
+
+    /** A computer plays the session now: this phone pauses, without writing that over its play. */
+    private fun pauseTaken(player: Player) {
+        if (!player.playWhenReady) return
+        app.handoffs.quiet = true
+        player.pause()
     }
 
     /** Debounced: remembers the queue and position so it survives app restarts. */

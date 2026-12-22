@@ -36,14 +36,18 @@ class Handoffs(private val app: App) {
 
     /**
      * On play, pause and track change, and [to] a computer that is to play on from here while the phone still plays.
-     * Only the newest version of the file is kept in the bucket.
+     * Only the newest version of the file is kept in the bucket. A play here has a computer that plays stop, also
+     * a play from the notification or the headset; but when the next track just began by itself ([onTaken] set) and
+     * a computer took over since the last write, nothing is written and [onTaken] runs, off the main thread.
      */
-    fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null, action: String? = null) {
+    fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null, action: String? = null,
+              onTaken: (() -> Unit)? = null) {
         if (!playing && quiet) { quiet = false; return }
         val now = System.currentTimeMillis()
         // A pause is written only while the phone wrote last: after a computer wrote, that one is the device in use,
         // and the phone's old queue would show as the last one played there (a pause in the background, by a call or so).
         val pause = !playing && to == null
+        val written = prefs.getLong("written", 0)
         if (!pause) prefs.edit().putLong("written", now).apply()
         val from = from.takeIf { playing }
         if (playing) this.from = null
@@ -66,6 +70,21 @@ class Handoffs(private val app: App) {
                     if (device != null && device != "phone") return@runCatching AppLog.d("handoff", "Pause not written: $device wrote last")
                     prefs.edit().putLong("written", now).apply()
                 }
+                if (playing && to == null && from == null) {
+                    val o = runCatching { b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()) } }.getOrNull()
+                    val device = o?.optString("device")
+                    if (o != null && device != "phone" && o.optBoolean("playing")) {
+                        if (onTaken != null && o.getLong("time") > written && !toldToStop(device!!)) {
+                            AppLog.i("handoff", "Next track not written: $device plays now")
+                            prefs.edit().putLong("written", written).apply()
+                            return@runCatching onTaken()
+                        }
+                        AppLog.i("handoff", "Played here while $device plays: it stops")
+                        sentAt = now
+                        stopping = device
+                        json.put("from", device)
+                    }
+                }
                 val id = b2.upload(KEY, json.toString(1).toByteArray(), "application/json")
                 val old = prefs.getString("file", null)
                 prefs.edit().putString("file", id).apply()
@@ -73,6 +92,12 @@ class Handoffs(private val app: App) {
             }.onFailure { AppLog.w("handoff", "Now playing upload failed", it) }
         }
     }
+
+    /**
+     * The phone played on from [device] a moment ago, and what it wrote since is its next track, begun before it saw
+     * that: not a take-over from the phone.
+     */
+    fun toldToStop(device: String) = device == stopping && System.currentTimeMillis() - sentAt < 30_000
 
     /**
      * Reads the bucket copy; off the main thread. One still playing there is taken over again on each
@@ -138,7 +163,7 @@ class Remote(private val ui: Ui) {
         if (h.playing) pausedOn = null
         if (ui.playing) {
             // Played on here from cmus a moment ago, and it wrote over that (its next track began): it is told again to stop.
-            if (h.playing && h.from != "phone" && h.device == app.handoffs.stopping && System.currentTimeMillis() - app.handoffs.sentAt < 30_000) {
+            if (h.playing && h.from != "phone" && app.handoffs.toldToStop(h.device)) {
                 app.handoffs.from = h.device
                 app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), c.currentPosition, true)
             }
