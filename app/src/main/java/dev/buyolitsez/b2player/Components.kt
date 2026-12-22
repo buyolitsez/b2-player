@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.launch
@@ -81,6 +85,16 @@ fun SmallIcon(icon: ImageVector, tint: Color = MaterialTheme.colorScheme.onSurfa
     Box(modifier.size(44.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center) {
         Icon(icon, null, Modifier.size(size), tint = tint)
     }
+}
+
+/**
+ * A LaunchedEffect for loops: [block] runs only while the app is on screen and starts again on return to it.
+ * A plain LaunchedEffect goes on in the background, for hours under music with the screen off.
+ */
+@Composable
+fun VisibleEffect(vararg keys: Any?, block: suspend CoroutineScope.() -> Unit) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, *keys) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED, block) }
 }
 
 /** Download progress of [tracks] (by size; downloaded ones count as done), or null when none of them is queued. */

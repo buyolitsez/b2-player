@@ -99,7 +99,7 @@ private fun LyricRow(text: String, translation: String?, color: Color, weight: F
 private fun SyncedLyrics(ui: Ui, lines: List<LyricLine>, translation: List<String>?, source: String, note: String?, toggle: () -> Unit) {
     val c = ui.controller ?: return
     var pos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(c) { while (true) { pos = c.currentPosition; delay(200) } }
+    VisibleEffect(c) { while (true) { pos = ui.remote.position(c); delay(200) } }
     val current = lines.indexOfLast { it.ms <= pos }
     val state = rememberLazyListState()
     val top = if (note != null) 1 else 0
@@ -230,7 +230,7 @@ fun sleepLabel(ui: Ui): String? {
     val stopAfter by ui.app.stopAfterId.collectAsState()
     val tracks by ui.app.sleepAfterTracks.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(at) { while (at != null) { now = System.currentTimeMillis(); delay(1000) } }
+    VisibleEffect(at) { while (at != null) { now = System.currentTimeMillis(); delay(1000) } }
     return when {
         at != null -> "Pausing in ${formatTime(((at!! - now) / 1000.0).coerceAtLeast(0.0))}"
         album != null -> "Pausing after this album"
