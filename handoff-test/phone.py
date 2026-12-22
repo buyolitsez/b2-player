@@ -65,7 +65,9 @@ class Phone:
             self.shell(f"cat > {DATA}/shared_prefs/{name}.xml", prefs(values))
         self.shell(f"chown -R {self.uid}:{self.uid} {DATA}/shared_prefs && restorecon -R {DATA}")
         self.open()
-        assert self.ui(text="First").wait(timeout=60), "the library does not show"
+        if not self.ui(text="First").wait(timeout=60):
+            shown = re.findall(r' text="([^"]+)"', self.ui.dump_hierarchy())
+            raise AssertionError(f"the library does not show, on the screen: {shown}\n{self.log()}")
 
     def stop(self):
         self.shell(f"am force-stop {APP}")
@@ -117,5 +119,5 @@ class Phone:
         self.ui.screenshot(path)
 
     def log(self):
-        lines = self.shell("logcat -d -v time | grep -E 'B2P/|AndroidRuntime'").splitlines()
+        lines = self.shell("logcat -d -v time | grep -E 'B2P/|AndroidRuntime' || true").splitlines()
         return "\n".join(line for line in lines if "\tat " not in line)
