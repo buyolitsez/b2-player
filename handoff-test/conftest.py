@@ -11,6 +11,7 @@ import library
 from computer import Computer
 
 NOW = "state/now-playing.json"
+SCREENS = Path(__file__).parent / "screens"  # the phone at the end of each test
 DAY = 24 * 3600 * 1000
 
 
@@ -165,6 +166,9 @@ def one_plays(request, bucket, computers):
     watcher = Watcher(devices)
     yield
     watcher.stop()
+    if "phone" in request.fixturenames:
+        SCREENS.mkdir(exist_ok=True)
+        devices[-1].screenshot(SCREENS / f"{request.node.name}.png")
     print(watcher.report())
     print(f"{NOW}: {bucket.get_json(NOW)}")
     for d in devices:

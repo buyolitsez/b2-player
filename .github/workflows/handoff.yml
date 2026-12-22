@@ -78,3 +78,11 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
           script: cd handoff-test && python3 -m pytest . --cmus=../cmus --apk=../app.apk -v --durations=0
+
+      - name: Keep what the phone showed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screens
+          path: handoff-test/screens
+          if-no-files-found: ignore

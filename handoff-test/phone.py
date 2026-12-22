@@ -34,7 +34,7 @@ class Phone:
         # Only the test bucket: no real B2, no updates of the app from GitHub.
         for tables in ("iptables", "ip6tables"):
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
-        self.uid = re.search(r"userId=(\d+)", self.shell(f"dumpsys package {APP}"))[1]
+        self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
 
@@ -101,6 +101,9 @@ class Phone:
         if state == 3:
             position += (float(out.splitlines()[-1].split()[0]) * 1000 - updated) * speed
         return state == 3, track[1], position / 1000
+
+    def screenshot(self, path):
+        self.ui.screenshot(path)
 
     def log(self):
         return self.shell("logcat -d -v time | grep -E 'B2P/|AndroidRuntime' | tail -150")
