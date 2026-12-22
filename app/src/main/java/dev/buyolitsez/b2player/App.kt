@@ -290,7 +290,7 @@ class App : Application() {
         b2.upload("catalog.json.gz", bytes, "application/gzip")
         hide.forEach { b2.hide(prefix + it) }
         catalog.value?.tracks?.filter { it.path in paths && it.liteSize > 0 }?.distinctBy { it.path }
-            ?.forEach { b2.hide("${Library.LITE}${it.path}.opus") }
+            ?.forEach { b2.hide(Library.litePath(it.path)) }
         val listed = b2.fetchOrNull("state/deleted.tsv")?.decodeToString().orEmpty()
         b2.upload("state/deleted.tsv", (listed + hide.joinToString("") { "$it\n" }).toByteArray(), "text/tab-separated-values")
         library.catalogFile.writeBytes(bytes)

@@ -449,8 +449,9 @@ class Library(private val context: Context, private val cache: Cache, private va
         const val LIKES = "state/likes.json"
         /** Light Opus copies made by tools/make_lite.py. */
         const val LITE = "lite/"
+        fun litePath(path: String) = "$LITE$path.mp4"
         fun uriFor(path: String): Uri = Uri.parse("b2://bucket/" + Uri.encode(MUSIC + path, "/"))
-        fun liteUriFor(path: String): Uri = Uri.parse("b2://bucket/" + Uri.encode("$LITE$path.opus", "/"))
+        fun liteUriFor(path: String): Uri = Uri.parse("b2://bucket/" + Uri.encode(litePath(path), "/"))
         fun isLite(uri: Uri) = uri.path?.startsWith("/$LITE") == true
     }
 }

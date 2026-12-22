@@ -68,14 +68,15 @@ likes and lyrics). To remove an album from the bucket, or the old folder after a
 `rclone purge "$B2_PLAYER_REMOTE/music/<folder>"`. Tag edits and `fetch-lyrics.py` only reach local files.
 
 Lite streaming, for a slow network: `make_lite.py` encodes every file of the catalog from 256 kbps up
-(lossless, 320 kbps MP3) to Opus 128 kbps as `lite/<path>.opus`, from the music folder or, for files that
+(lossless, 320 kbps MP3) to Opus 128 kbps as `lite/<path>.mp4`, from the music folder or, for files that
 are only in the bucket, through the bucket mount (`~/b2music`). Lighter files are left as they are.
 `publish-catalog.sh` runs it for new and changed files, uploads the copies and gives each track the size of
 its copy (`"lite"`). The LITE button in Now playing switches the phone to them; downloaded tracks and
 originals already in the stream cache still play from there. A copy that is newer than its file in the bucket
 counts as done, so another computer can take over the encoding: mount the bucket's `music/`, run
 `make_lite.py --mount <mount> --lite-files <listing>`, `rclone move` its `lite/` to the bucket and publish. The copies take about a quarter of the
-library's size.
+library's size. They are MP4 with an index at the start, not Ogg, which has none: the player starts one in the
+middle with two requests instead of five.
 
 Tag editing: "Track info" in a track's menu → Edit. The phone puts edits into `state/tags.json`
 (`{"tracks": {"<path>": {"GENRE": "…"}}}`, an empty value removes the tag) and shows them over the

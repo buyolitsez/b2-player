@@ -44,7 +44,7 @@ wait $lite_pid
 if [ "${LITE:-1}" != 0 ]; then
   python3 "$here/make_lite.py" --catalog "$OUT/catalog.json.gz" --out "$OUT" --lite-files "$OUT/lite-files.txt"
   # rclone move lists all of lite/ in the bucket even with nothing to move
-  if [ -n "$(find "$OUT/lite" -name '*.opus' -print -quit 2>/dev/null)" ]; then
+  if [ -n "$(find "$OUT/lite" -name '*.mp4' -print -quit 2>/dev/null)" ]; then
     rclone move "$OUT/lite" "$REMOTE/lite" --fast-list --transfers 8 --exclude "*.part"
     list_lite
   fi
