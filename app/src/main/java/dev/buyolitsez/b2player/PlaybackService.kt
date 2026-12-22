@@ -2,6 +2,8 @@ package dev.buyolitsez.b2player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
@@ -11,6 +13,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.system.Os
 import android.system.OsConstants
+import android.util.LruCache
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -52,6 +55,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -61,6 +65,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 
 @UnstableApi
@@ -191,6 +197,9 @@ class PlaybackService : MediaSessionService() {
                     main.post { session?.let { PlatformQueue.set(it, player, 50) } }
                 }
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED) && p.isPlaying) prefetch(player)
+                // Only once the current track is ready: covers don't compete with its start.
+                if (p.playbackState == Player.STATE_READY &&
+                    events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) preloadCovers(player)
             }
         })
         // A tap on the notification opens Now playing.
@@ -207,7 +216,7 @@ class PlaybackService : MediaSessionService() {
         }
         session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(open)
-            .setBitmapLoader(CacheBitmapLoader(coverLoader()))
+            .setBitmapLoader(CacheBitmapLoader(coverLoader))
             .setCallback(object : MediaSession.Callback {
                 override fun onConnect(s: MediaSession, c: MediaSession.ControllerInfo) =
                     MediaSession.ConnectionResult.AcceptedResultBuilder(s)
@@ -290,13 +299,29 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** Notification art: covers already on disk load from there instead of the bucket. */
-    private fun coverLoader(): BitmapLoader {
-        val net = DataSourceBitmapLoader.Builder(this).setDataSourceFactory(app.dataSourceFactory).build()
-        return object : BitmapLoader {
-            override fun supportsMimeType(mimeType: String) = net.supportsMimeType(mimeType)
-            override fun decodeBitmap(data: ByteArray) = net.decodeBitmap(data)
-            override fun loadBitmap(uri: Uri) = net.loadBitmap(app.covers.localUri(uri) ?: uri)
+    /** Covers for the notification, kept decoded for the tracks around the current one, see [preloadCovers]. */
+    private inner class CoverLoader : BitmapLoader {
+        private val data = DataSourceBitmapLoader.Builder(this@PlaybackService).build()
+        private val executor = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
+        private val loaded = LruCache<Uri, ListenableFuture<Bitmap>>(6)
+
+        override fun supportsMimeType(mimeType: String) = data.supportsMimeType(mimeType)
+        override fun decodeBitmap(data: ByteArray) = this.data.decodeBitmap(data)
+        override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> {
+            loaded[uri]?.takeUnless { it.isDone && runCatching { Futures.getDone(it) }.isFailure }?.let { return it }
+            return executor.submit(Callable {
+                BitmapFactory.decodeFile(app.covers.fetch(uri).path) ?: throw IOException("Can't decode $uri")
+            }).also { loaded.put(uri, it) }
+        }
+        fun shutdown() = executor.shutdown()
+    }
+    private val coverLoader by lazy { CoverLoader() }
+
+    /** Without this a skip from the notification shows the old cover until the new one comes from the bucket. */
+    private fun preloadCovers(player: Player) {
+        for (step in intArrayOf(1, -1, 2, 3)) {
+            val i = player.currentMediaItemIndex + step
+            if (i in 0 until player.mediaItemCount) player.getMediaItemAt(i).mediaMetadata.artworkUri?.let { coverLoader.loadBitmap(it) }
         }
     }
 
@@ -535,6 +560,7 @@ class PlaybackService : MediaSessionService() {
         prefetchExecutor.shutdown()
         session?.run { player.release(); release() }
         session = null
+        coverLoader.shutdown()
         super.onDestroy()
     }
 
