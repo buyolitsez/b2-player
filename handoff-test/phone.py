@@ -7,6 +7,7 @@ from xml.sax.saxutils import escape
 
 import uiautomator2
 
+from conftest import until
 from fake_b2 import BUCKET
 
 APP = "dev.buyolitsez.b2player"
@@ -36,10 +37,7 @@ class Phone:
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
         # Wi-Fi as at home: on a metered network the app in the background looks for the computers only once a minute.
         self.shell("svc wifi enable; svc data disable")
-        print(self.shell("cmd netpolicy list wifi-networks; settings get global mobile_data; dumpsys connectivity | grep -E 'Active default network|NetworkAgentInfo' | cut -c1-900; true"))
-        for line in self.shell("cmd netpolicy list wifi-networks").splitlines():
-            print(line, self.shell(f"cmd netpolicy set metered-network '{line.rsplit(';', 1)[0]}' false 2>&1; true"))
-        print(self.shell("cmd netpolicy list wifi-networks; dumpsys connectivity | grep -oE 'Active default network.*|NOT_METERED'; true"))
+        until("the emulator is on an unmetered network", self.unmetered)
         self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
@@ -48,6 +46,11 @@ class Phone:
         r = subprocess.run(["adb", "shell", command], input=data, capture_output=True, text=True)
         assert r.returncode == 0, f"{command}: {r.stdout}{r.stderr}"
         return r.stdout
+
+    def unmetered(self):
+        out = self.shell("dumpsys connectivity")
+        default = re.search(r"Active default network: (\d+)", out)
+        return default and re.search(rf"NetworkAgentInfo\{{.*network\{{{default[1]}\}}.*NOT_METERED", out)
 
     def start(self):
         """The app as newly installed, signed in, on the screen."""

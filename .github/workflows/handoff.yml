@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: buyolitsez/cmus
-          ref: ${{ inputs.cmus_ref || 'claude/project-thread-be08ph' }}
+          ref: ${{ inputs.cmus_ref || 'master' }}
           path: cmus
 
       - name: Install cmus, rclone and the sound server
