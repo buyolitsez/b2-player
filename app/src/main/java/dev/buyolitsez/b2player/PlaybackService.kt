@@ -2,6 +2,7 @@ package dev.buyolitsez.b2player
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +17,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.PlatformQueue
 import androidx.media3.common.util.BitmapLoader
@@ -152,8 +154,10 @@ class PlaybackService : MediaSessionService() {
                 watchJob?.cancel()
                 if (isPlaying) watchJob = app.scope.launch(Dispatchers.Main) { watchComputers(player) }
             }
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
                 AppLog.e("player", "${error.errorCodeName} on ${player.currentMediaItem?.mediaId}", error)
+                // The player took too long to release as the service ended: going on to the next track would start the service again, and the app crash.
+                if (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) return
                 // The saved B2 token can be revoked before it expires: sign in again and retry once.
                 val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
                 if (http?.responseCode == 401 && !retriedAuth) {
@@ -413,11 +417,13 @@ class PlaybackService : MediaSessionService() {
     /**
      * While this phone plays, also with the app in the background: a computer that started playing the session since
      * (its write names the phone as the device that stops) has the phone pause, so the two don't sound at once.
-     * The app, once open, shows what the computer plays.
+     * The app, once open, shows what the computer plays. On mobile data it looks once a minute: a request every 5 s
+     * never lets the modem sleep, also while a downloaded track plays, and away from home the computer rarely takes over.
      */
     private suspend fun watchComputers(player: Player) {
+        val cm = getSystemService(ConnectivityManager::class.java)
         while (true) {
-            delay(5000)
+            delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
             if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
@@ -516,7 +522,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = session?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        // Play stays on at the end of the queue and after an error, with nothing playing.
+        if (p == null || !p.playWhenReady || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE) stopSelf()
     }
 
     override fun onDestroy() {

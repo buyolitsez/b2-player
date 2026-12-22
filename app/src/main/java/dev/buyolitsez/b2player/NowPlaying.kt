@@ -64,7 +64,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
     val dur = (t.duration * 1000).toLong().coerceAtLeast(1)
     // A download or a track cached whole is loaded to the end; the player only buffers some way ahead of it.
     val whole = remember(t.id, ui.version) { ui.library.isDownloaded(t) || ui.library.isCached(t) }
-    LaunchedEffect(c, whole) { while (true) { pos = ui.remote.position(c); buffered = if (whole) dur else c.bufferedPosition; delay(500) } }
+    VisibleEffect(c, whole) { while (true) { pos = ui.remote.position(c); buffered = if (whole) dur else c.bufferedPosition; delay(500) } }
     val accent = MaterialTheme.colorScheme.primary
     val white = Color.White
     val openMenu = {
@@ -300,7 +300,7 @@ fun MiniPlayer(ui: Ui, cat: Catalog?) {
 @Composable
 private fun MiniProgress(ui: Ui, c: Player, t: Track) {
     var pos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(c) { while (true) { pos = ui.remote.position(c); delay(250) } }
+    VisibleEffect(c) { while (true) { pos = ui.remote.position(c); delay(250) } }
     val dur = (t.duration * 1000).toLong().coerceAtLeast(1)
     CircularProgressIndicator(
         { (pos.toFloat() / dur).coerceIn(0f, 1f) }, Modifier.size(38.dp), color = Color.White, strokeWidth = 2.5.dp,
@@ -411,7 +411,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
 @Composable
 private fun QueueLeft(ui: Ui, at: Int, count: Int, left: Double) {
     var pos by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(ui.controller, at) { while (true) { pos = ui.controller?.let { ui.remote.position(it) } ?: 0; delay(1000) } }
+    VisibleEffect(ui.controller, at) { while (true) { pos = ui.controller?.let { ui.remote.position(it) } ?: 0; delay(1000) } }
     Text("${at + 1} of $count · ${formatTime((left - pos / 1000.0).coerceAtLeast(0.0))} left", Modifier.padding(bottom = 6.dp),
         style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
 }

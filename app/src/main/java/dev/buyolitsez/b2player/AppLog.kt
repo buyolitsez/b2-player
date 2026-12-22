@@ -19,7 +19,7 @@ object AppLog {
     private lateinit var dir: File
     private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     var verbose = false
-    /** Set when a warning or error was written since the last upload, or the app crashed last time. */
+    /** Set when a warning or error other than a lost network was written since the last upload, or the app crashed last time. */
     @Volatile var hasNewProblems = false
 
     fun init(context: Context, verbose: Boolean) {
@@ -51,7 +51,8 @@ object AppLog {
             else -> Log.i("B2P/$tag", msg)
         }
         if (!::dir.isInitialized) return
-        if (level == "W" || level == "E") hasNewProblems = true
+        // A lost network is no reason to upload up to 1 MB of log: such lines go with the next upload.
+        if ((level == "W" || level == "E") && (e == null || !isNetworkError(e))) hasNewProblems = true
         val f = File(dir, "app.log")
         if (f.length() > MAX) {
             File(dir, "app.1.log").let { one -> if (one.exists()) one.renameTo(File(dir, "app.2.log")) }
