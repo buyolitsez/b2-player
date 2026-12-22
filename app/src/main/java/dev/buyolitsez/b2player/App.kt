@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -235,15 +237,15 @@ class App : Application() {
         }
     }
 
-    private fun publishedCatalogSha(): String? = b2.open("catalog.json.gz", "HEAD").getHeaderField("x-bz-content-sha1")
+    private fun publishedSha(key: String): String? = b2.open(key, "HEAD").getHeaderField("x-bz-content-sha1")
 
     /** Whether the computer has published another catalog since this one was loaded (an album added there). */
-    fun catalogChanged() = publishedCatalogSha().let { it != null && it != library.catalogSha }
+    fun catalogChanged() = publishedSha("catalog.json.gz").let { it != null && it != library.catalogSha }
 
     /** Loads the bucket's catalog, unless a HEAD request shows the saved one is the same: most launches skip the download. */
     suspend fun refreshCatalog() {
         val started = System.currentTimeMillis()
-        val sha = withContext(Dispatchers.IO) { publishedCatalogSha() }
+        val sha = withContext(Dispatchers.IO) { publishedSha("catalog.json.gz") }
         if (sha != null && sha == library.catalogSha && library.catalogFile.exists()) {
             cachedCatalogLoad.join()
             AppLog.i("catalog", "Unchanged, checked in ${System.currentTimeMillis() - started} ms")
@@ -253,6 +255,24 @@ class App : Application() {
             withContext(Dispatchers.IO) { library.catalogFile.writeBytes(bytes); library.catalogSha = sha }
             AppLog.i("catalog", "Loaded ${catalog.value?.albums?.size} albums, ${bytes.size / 1024} KB, ${System.currentTimeMillis() - started} ms")
         }
+    }
+
+    private var sound: Sound? = null
+    private val soundLoad = Mutex()
+
+    /** How tracks sound, read on first use; null when the bucket doesn't have it. */
+    suspend fun sound(): Sound? = soundLoad.withLock {
+        sound ?: withContext(Dispatchers.IO) { library.soundFile.takeIf { it.exists() }?.let { Sound(it.readBytes()) } }.also { sound = it }
+    }
+
+    /** Downloads sound.bin when the computer has published another one. */
+    suspend fun refreshSound() {
+        val sha = publishedSha("sound.bin")
+        if (sha != null && sha == library.soundSha && library.soundFile.exists()) return
+        b2.download("sound.bin", library.soundFile)
+        library.soundSha = sha
+        soundLoad.withLock { sound = null }
+        AppLog.i("sound", "Loaded ${library.soundFile.length() / 1024} KB")
     }
 
     /**

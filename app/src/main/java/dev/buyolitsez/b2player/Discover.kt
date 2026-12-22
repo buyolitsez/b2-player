@@ -2,6 +2,7 @@ package dev.buyolitsez.b2player
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,11 +16,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /** The Discover section of the Library: music that is there but hasn't been played lately, new picks every day. */
@@ -65,5 +71,25 @@ private fun LazyListScope.albums(ui: Ui, title: String, list: List<Album>) {
                 }
             }
         }
+    }
+}
+
+/** Tracks of other albums that sound like [track]. */
+@UnstableApi
+@Composable
+fun SimilarScreen(ui: Ui, cat: Catalog, track: Track) {
+    val similar by produceState<List<Track>?>(null, cat, track) {
+        val sound = ui.app.sound()
+        value = withContext(Dispatchers.Default) {
+            sound?.closest(listOf(track), cat.tracks.filter { it.album.id != track.album.id })?.perArtist(2)?.take(50).orEmpty()
+        }
+    }
+    val found = similar ?: return
+    if (found.isEmpty()) return Placeholder("This track hasn't been analyzed yet")
+    val name = "Similar to ${track.title}"
+    val all = remember(found) { listOf(track) + found }
+    LazyColumn(contentPadding = listPadding()) {
+        item { Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, "similar:${track.id}", name, all, count = true) } }
+        itemsIndexed(all, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(all, i, name = name) }) }
     }
 }

@@ -172,8 +172,8 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                     Text("${next.title} · ${next.artist}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFE6E6E6), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else Text(
-                    // Nothing after this track: say so, or that the assistant is adding more.
-                    when { !ui.assistant.radio -> "End of queue"; ui.assistant.radioBusy -> "Picking the next tracks…"; else -> "The assistant continues the queue" },
+                    // Nothing after this track: say so, or what is adding more.
+                    if (ui.assistant.radioBusy) "Picking the next tracks…" else ui.assistant.radio?.on ?: "End of queue",
                     Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted,
                 )
                 Icon(Icons.Default.KeyboardArrowUp, null, Modifier.size(18.dp), tint = Color(0xFFE6E6E6))
@@ -344,7 +344,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     // Recently played is at the top of the list, above what played.
     LaunchedEffect(showRecent) { if (showRecent) { ui.loadRecent(); listState.animateScrollToItem(0) } }
     val drag = fq.isEmpty()
-    // Scrolled to the end with the assistant on: it adds the next tracks unless plenty are still to play.
+    // Scrolled to the end with the radio on: it adds the next tracks unless plenty are still to play.
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress && !listState.canScrollForward }.collect { if (it) ui.assistant.moreRadio(RADIO_SCROLL_AHEAD) }
     }
@@ -388,7 +388,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                         }
                     }
                 }
-                if (ids.isNotEmpty() && fq.isEmpty()) item(key = "radio") { AssistantContinue(ui.assistant) }
+                if (ids.isNotEmpty() && fq.isEmpty()) item(key = "radio") { QueueContinue(ui) }
             }
             Row(Modifier.padding(20.dp, 8.dp, 20.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 @Composable fun button(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean = false, onClick: () -> Unit) = Row(
@@ -416,25 +416,38 @@ private fun QueueLeft(ui: Ui, at: Int, count: Int, left: Double) {
         style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
 }
 
-/** Below the last track of the queue: "Continue with assistant", then what it is doing and a button to stop it. */
+/** Below the last track of the queue: what can continue it, then what is doing so and a button to stop it. */
 @UnstableApi
 @Composable
-private fun AssistantContinue(a: Assistant) {
+private fun QueueContinue(ui: Ui) {
+    val a = ui.assistant
+    val on = a.radio
+    Column(Modifier.padding(20.dp, 16.dp, 20.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (on == null) {
+            ContinueRow(Radio.Assistant.start, onClick = { a.startRadio(Radio.Assistant) }) { Icon(Icons.Default.AutoAwesome, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) }
+            if (ui.library.soundFile.exists()) ContinueRow(Radio.Similar.start, onClick = { a.startRadio(Radio.Similar) }) {
+                Icon(Icons.Default.GraphicEq, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            }
+        } else ContinueRow(if (a.radioBusy) "Picking the next tracks…" else on.on, onStop = { a.stopRadio() }) {
+            if (a.radioBusy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+            else Icon(if (on == Radio.Similar) Icons.Default.GraphicEq else Icons.Default.AutoAwesome, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun ContinueRow(text: String, onClick: (() -> Unit)? = null, onStop: (() -> Unit)? = null, icon: @Composable () -> Unit) {
     val shape = RoundedCornerShape(26.dp)
     Row(
-        Modifier.padding(20.dp, 16.dp, 20.dp, 24.dp).fillMaxWidth().height(52.dp).clip(shape)
-            .background(Color.White.copy(alpha = if (a.radio) 0.06f else 0.1f))
+        Modifier.fillMaxWidth().height(52.dp).clip(shape)
+            .background(Color.White.copy(alpha = if (onStop != null) 0.06f else 0.1f))
             .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
-            .clickable(!a.radio) { a.startRadio() }.padding(start = 18.dp, end = 6.dp),
+            .clickable(onClick != null) { onClick?.invoke() }.padding(start = 18.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (a.radioBusy) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-        else Icon(Icons.Default.AutoAwesome, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        Text(
-            when { !a.radio -> "Continue with assistant"; a.radioBusy -> "Picking the next tracks…"; else -> "The assistant continues the queue" },
-            Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.labelLarge,
-            color = if (a.radio) Color(0xFFC9C9C9) else Color.White,
-        )
-        if (a.radio) SmallIcon(Icons.Default.Close, Color(0xFFC9C9C9), 20.dp) { a.stopRadio() }
+        icon()
+        Text(text, Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.labelLarge,
+            color = if (onStop != null) Color(0xFFC9C9C9) else Color.White)
+        if (onStop != null) SmallIcon(Icons.Default.Close, Color(0xFFC9C9C9), 20.dp, onClick = onStop)
     }
 }

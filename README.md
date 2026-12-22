@@ -114,6 +114,9 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
 - Stream cache: 4 GB SimpleCache, LRU; the cache key is a `b2://` URI, independent of the token.
 - Discover, in the Library: new albums not played yet, albums rated 8 and up and liked tracks not played in 60 days,
   unheard albums by artists rated high. The picks change every day (`suggest` in `core/`).
+- Similar tracks, in a track's menu, and "Continue with similar tracks" at the end of the queue: tracks that sound alike,
+  found on the phone (`Sound` in `core/`) with `sound.bin` from the bucket, no Claude key needed. The computer makes the file
+  with `tools/make_sound.py`; without it both are hidden.
 - Offline: "Offline" on an album or "Download" in Liked downloads whole files (WorkManager).
 - Likes live in the bucket in `state/likes.json` as differences from the catalog's flags (`added`/`removed`).
   Every tap on the heart is uploaded right away; on start the app pulls the file from the bucket unless the

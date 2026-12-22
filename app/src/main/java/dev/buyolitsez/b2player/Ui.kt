@@ -61,6 +61,7 @@ sealed interface Screen {
     data object LikedView : Screen
     data object HistoryView : Screen
     data object ObsessionsView : Screen
+    data class SimilarView(val track: Track) : Screen
     data object Downloads : Screen
     data object EqualizerView : Screen
     data object Settings : Screen
@@ -766,6 +767,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             app.history.sync(app.b2)
             app.obsessions.sync(app.b2)
             runCatching { app.lastFm.flush() }
+            runCatching { app.refreshSound() }.onFailure { AppLog.i("sound", "Not loaded: ${it.message}") }
             AppLog.i("sync", "Likes, ratings, playlists, history and obsessions synced in ${System.currentTimeMillis() - syncStarted} ms")
         }.join()
         withContext(Dispatchers.IO) { runCatching { app.downloadMissingLiked() }.onFailure { AppLog.w("download", "Liked downloads check failed", it) } }
