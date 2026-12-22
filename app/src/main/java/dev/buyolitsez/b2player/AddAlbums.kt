@@ -195,7 +195,7 @@ class AddAlbums(private val ui: Ui) {
 fun AddAlbumsScreen(ui: Ui, query: String) {
     val s = ui.addAlbums
     LaunchedEffect(query) { if (query.isNotEmpty() && s.query != query) s.search(query) }
-    LaunchedEffect(Unit) { while (true) { s.refreshDownloads(); delay(3000) } }
+    VisibleEffect { while (true) { s.refreshDownloads(); delay(3000) } }
     var text by remember { mutableStateOf(query.ifEmpty { s.query }) }
     // Browsers save a .torrent as application/x-bittorrent; some file managers don't know the type.
     val pickTorrent = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { s.openTorrent(it) } }
