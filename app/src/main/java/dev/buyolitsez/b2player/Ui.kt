@@ -35,7 +35,7 @@ import javax.net.ssl.SSLException
 enum class Tab(val title: String) { Library("Library"), Playlists("Playlists"), Search("Search") }
 
 /** What the Library tab lists. */
-enum class LibrarySection { Recent, Tracks, Albums, Artists, Genres, Folders }
+enum class LibrarySection { Recent, Discover, Tracks, Albums, Artists, Genres, Folders }
 
 /** Which tracks the queue (see [Ui.setQueueFilter]) and the library (see [Ui.libraryFilter]) keep. */
 enum class LikeFilter(val title: String) { All("All"), Liked("Liked"), NotLiked("Not liked") }
