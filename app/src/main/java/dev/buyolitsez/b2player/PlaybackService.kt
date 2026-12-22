@@ -141,7 +141,8 @@ class PlaybackService : MediaSessionService() {
                 switchedAt = if (player.isPlaying && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) 0 else System.currentTimeMillis()
                 listenedMs = 0; counted = false; startedAt = System.currentTimeMillis()
                 if (player.isPlaying) { sendNowPlaying(item); prefetch(player) }
-                if (player.playWhenReady && item != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), 0, true)
+                if (player.playWhenReady && item != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), 0, true,
+                    onTaken = if (finished) ({ app.scope.launch(Dispatchers.Main) { pauseTaken(player) } }) else null)
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (player.currentMediaItem != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), player.currentPosition, playWhenReady)
@@ -427,11 +428,17 @@ class PlaybackService : MediaSessionService() {
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
             if (h != null && h.playing && h.from == "phone" && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
-                app.handoffs.quiet = true
-                player.pause()
+                pauseTaken(player)
                 return
             }
         }
+    }
+
+    /** A computer plays the session now: this phone pauses, without writing that over its play. */
+    private fun pauseTaken(player: Player) {
+        if (!player.playWhenReady) return
+        app.handoffs.quiet = true
+        player.pause()
     }
 
     /** Debounced: remembers the queue and position so it survives app restarts. */
