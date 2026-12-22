@@ -4,7 +4,7 @@ import random
 import pytest
 
 from conftest import DAY, NOW, from_device, plays, stops, until, written
-from library import DURATION, FIRST, LONG, SECOND
+from library import DURATION, FIRST, LIKED, LONG, SECOND
 
 
 def test_play_on_the_other_computer(bucket, mac, arch):
@@ -43,7 +43,7 @@ def test_play_a_day_later_goes_on_with_the_session(bucket, mac, arch):
 
 @pytest.mark.parametrize("how", ["plain", "liked filter", "shuffle"])
 def test_a_long_queue_comes_whole(bucket, mac, how):
-    """200 tracks in an order of their own, whatever cmus has on; the end of them is the end of an album, which cmus could play by itself."""
+    """200 tracks in an order of their own, the end of the current track's album last, whatever cmus has on."""
     queue = random.Random(1).sample(LONG[:190], 190) + FIRST[-6:]
     if how == "liked filter":
         mac.command("filter lastfm_loved")
@@ -56,6 +56,27 @@ def test_a_long_queue_comes_whole(bucket, mac, how):
     for track in queue[:3]:
         mac.command("player-next")
         plays(mac, track)
+        until("it stays whole", lambda: (h := bucket.get_json(NOW))["track"] == track and h["past"] + h["queue"] == [*SECOND, FIRST[1], *queue])
+
+
+def test_a_queue_ends_where_it_ended_on_the_phone(bucket, mac):
+    """With the phone's filter on: cmus does not go on with the tracks of the album that it left out."""
+    queue = [t for t in FIRST if t in LIKED]
+    from_device(bucket, "phone", queue)
+    mac.keys("R")
+    plays(mac, queue[0], 60)
+    for track in queue[1:]:
+        mac.command("player-next")
+        plays(mac, track)
+        until("the queue stays as it was", lambda: (h := bucket.get_json(NOW))["track"] == track and h["past"] + h["queue"] == queue)
+    mac.command(f"seek {DURATION - 3}")
+    stops(mac)
+    # a track chosen here goes on with its album again
+    mac.play(SECOND[0])
+    plays(mac, SECOND[0])
+    until("the album is the queue", lambda: bucket.get_json(NOW)["queue"] == SECOND)
+    mac.command(f"seek {DURATION - 3}")
+    plays(mac, SECOND[1])
 
 
 def test_the_next_track_keeps_the_session(bucket, mac, arch):

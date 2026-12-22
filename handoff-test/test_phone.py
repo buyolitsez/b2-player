@@ -13,7 +13,6 @@ def test_play_here_stops_the_computer(bucket, mac, arch, phone):
     arch.command("seek 60")
     arch.pause()  # a seek alone is not written
     arch.resume()
-    phone.now_playing()
     shows(phone, "Playing on Arch")
     phone.play_on("This phone")
     plays(phone, FIRST[2], 65)
@@ -52,7 +51,6 @@ def test_buttons_act_on_the_computer(bucket, mac, phone):
 
 def test_play_on_the_phone_a_day_later(bucket, mac, phone):
     from_device(bucket, "mac", FIRST[3:], FIRST[:3], position=100, age=DAY)
-    phone.now_playing()
     shows(phone, "First 004")
     phone.tap("Play")
     plays(phone, FIRST[3], 100)
