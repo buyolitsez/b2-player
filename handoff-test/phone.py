@@ -32,6 +32,8 @@ class Phone:
         subprocess.run(["adb", "wait-for-device"], check=True)
         subprocess.run(["adb", "install", "-r", "-g", apk], check=True, capture_output=True)
         self.shell(f"dumpsys deviceidle whitelist +{APP}")
+        # On a slow machine the launcher stops responding after the boot, and the dialog about it covers the app.
+        self.shell("settings put global hide_error_dialogs 1; am force-stop com.google.android.apps.nexuslauncher")
         # Only the test bucket: no real B2, no updates of the app from GitHub.
         for tables in ("iptables", "ip6tables"):
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
@@ -65,7 +67,9 @@ class Phone:
             self.shell(f"cat > {DATA}/shared_prefs/{name}.xml", prefs(values))
         self.shell(f"chown -R {self.uid}:{self.uid} {DATA}/shared_prefs && restorecon -R {DATA}")
         self.open()
-        assert self.ui(text="First").wait(timeout=60), "the library does not show"
+        if not self.ui(text="First").wait(timeout=60):
+            shown = re.findall(r' text="([^"]+)"', self.ui.dump_hierarchy())
+            raise AssertionError(f"the library does not show, on the screen: {shown}\n{self.log()}")
 
     def stop(self):
         self.shell(f"am force-stop {APP}")
@@ -117,5 +121,5 @@ class Phone:
         self.ui.screenshot(path)
 
     def log(self):
-        lines = self.shell("logcat -d -v time | grep -E 'B2P/|AndroidRuntime'").splitlines()
+        lines = self.shell("logcat -d -v time | grep -E 'B2P/|AndroidRuntime' || true").splitlines()
         return "\n".join(line for line in lines if "\tat " not in line)
