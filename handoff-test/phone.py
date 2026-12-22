@@ -32,6 +32,8 @@ class Phone:
         subprocess.run(["adb", "wait-for-device"], check=True)
         subprocess.run(["adb", "install", "-r", "-g", apk], check=True, capture_output=True)
         self.shell(f"dumpsys deviceidle whitelist +{APP}")
+        # On a slow machine the launcher stops responding after the boot, and the dialog about it covers the app.
+        self.shell("settings put global hide_error_dialogs 1; am force-stop com.google.android.apps.nexuslauncher")
         # Only the test bucket: no real B2, no updates of the app from GitHub.
         for tables in ("iptables", "ip6tables"):
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
