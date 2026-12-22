@@ -2,9 +2,9 @@
 """Make light Opus copies of the music, which the app streams on a slow network.
 
 For every file of the catalog whose bitrate is at least --min-kbps (lossless and
-320 kbps MP3, say), writes OUT/lite/<path>.opus at --kbps. Files that are already
+320 kbps MP3, say), writes OUT/lite/<path>.mp4 at --kbps. Files that are already
 light are skipped: their copy would save little, and the app plays the original.
-A CUE image becomes one Opus file too, so the track start times stay valid.
+A CUE image becomes one file too, so the track start times stay valid.
 
 The source is the file in --music, or, for tracks that are only in the bucket
 (or on a computer without the library), the same file through the bucket mount
@@ -62,7 +62,7 @@ def mark(catalog, lite_files):
     n = 0
     for al in cat["albums"]:
         for t in al["tracks"]:
-            size = lite.get(t["path"] + ".opus")
+            size = lite.get(t["path"] + ".mp4")
             if size:
                 t["lite"] = size
                 n += 1
@@ -74,11 +74,16 @@ def mark(catalog, lite_files):
     print(f"tracks with a lite copy: {n}")
 
 
+# An index of 5 s fragments at the start of the file: the player finds a place with one request more, where an Ogg
+# file takes four, seconds each on a slow network.
+MP4 = ["-movflags", "+dash+global_sidx+frag_keyframe+empty_moov+default_base_moof", "-frag_duration", "5000000", "-f", "mp4"]
+
+
 def encode(src, dst, kbps):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     tmp = dst + ".part"
     r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:a:0", "-map_metadata", "0",
-                        "-c:a", "libopus", "-b:a", f"{kbps}k", "-f", "ogg", tmp], capture_output=True, text=True)
+                        "-c:a", "libopus", "-b:a", f"{kbps}k", *MP4, tmp], capture_output=True, text=True)
     if r.returncode != 0:
         if os.path.exists(tmp):
             os.remove(tmp)
@@ -110,9 +115,9 @@ def main():
         if dur <= 0 or size * 8 / dur / 1000 < a.min_kbps:
             light += 1
             continue
-        dst = os.path.join(a.out, "lite", path + ".opus")
+        dst = os.path.join(a.out, "lite", path + ".mp4")
         # empty copies are left by a crash of the computer (seen on arch): encode those again
-        size_b, time_b = in_bucket.get(path + ".opus", (0, 0))
+        size_b, time_b = in_bucket.get(path + ".mp4", (0, 0))
         if (size_b and time_b > mtime) or (os.path.exists(dst) and os.path.getsize(dst) and os.path.getmtime(dst) > mtime):
             continue
         local = os.path.join(a.music, path)
