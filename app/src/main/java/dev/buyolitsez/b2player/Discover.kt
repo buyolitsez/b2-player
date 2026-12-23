@@ -81,7 +81,7 @@ fun SimilarScreen(ui: Ui, cat: Catalog, track: Track) {
     val similar by produceState<List<Track>?>(null, cat, track) {
         val sound = ui.app.sound()
         value = withContext(Dispatchers.Default) {
-            sound?.closest(listOf(track), cat.tracks.filter { it.album.id != track.album.id })?.perArtist(2)?.take(50).orEmpty()
+            sound?.closest(listOf(track), cat.tracks.filter { it.album.id != track.album.id })?.perArtist(2)?.take(30).orEmpty()
         }
     }
     val found = similar ?: return

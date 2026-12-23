@@ -1,6 +1,7 @@
 package dev.buyolitsez.b2player
 
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -155,7 +156,8 @@ class Assistant(private val ui: Ui) {
                 val picks = if (by == Radio.Similar) similarToQueue(cat, liked) else chat.continueQueue(cat, RADIO_BATCH, liked)
                 AppLog.i("assistant", "Radio: ${picks.size} tracks, $by")
                 if (picks.isEmpty()) { radio = null; ui.toast("Found nothing to add to the queue") }
-                else ui.addToEnd(picks)
+                // Waits for them to be in the queue: a request before that would count the old one as ending.
+                else ui.addToEnd(picks).join()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -174,7 +176,8 @@ class Assistant(private val ui: Ui) {
     private suspend fun similarToQueue(cat: Catalog, liked: Boolean?): List<Track> {
         val sound = ui.app.sound() ?: return emptyList()
         val queue = ui.queueIds
-        val offline = ui.offline
+        // ui.offline changes only with a sync.
+        val offline = ui.offline || ui.context.getSystemService(ConnectivityManager::class.java).activeNetwork == null
         return withContext(Dispatchers.Default) {
             val week = System.currentTimeMillis() - 7 * 86_400_000L
             val skip = queue.toHashSet().apply { ui.app.history.all().forEach { if (it.time > week) add(it.trackId) } }
