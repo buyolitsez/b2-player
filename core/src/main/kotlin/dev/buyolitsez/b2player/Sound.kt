@@ -18,8 +18,8 @@ class Sound(private val bytes: ByteArray) {
     }
 
     /**
-     * [from], the ones that sound most like the [seeds] together first. Other versions of the seeds
-     * and tracks that weren't analyzed are left out; empty when none of the seeds was.
+     * [from], the ones that sound most like the [seeds] together first. A song comes once, and not at all if it is one
+     * of the seeds in another version. Tracks that weren't analyzed are left out; empty when none of the seeds was.
      */
     fun closest(seeds: List<Track>, from: List<Track>): List<Track> {
         val mean = FloatArray(dim)
@@ -30,7 +30,7 @@ class Sound(private val bytes: ByteArray) {
         if (mean.all { it == 0f }) return emptyList()
         val known = seeds.mapTo(HashSet()) { it.searchKey }
         return from.mapNotNull { t -> index[t.id]?.takeIf { t.searchKey !in known }?.let { t to closeness(mean, it) } }
-            .sortedByDescending { it.second }.map { it.first }
+            .sortedByDescending { it.second }.map { it.first }.distinctBy { it.searchKey }
     }
 
     private fun closeness(v: FloatArray, at: Int): Float {

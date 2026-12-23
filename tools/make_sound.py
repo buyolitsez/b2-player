@@ -3,17 +3,16 @@
 
 Three 10 s pieces of a track (at 25, 50 and 75 %) go through CLAP, a model that turns
 audio into a vector; the mean of the three is the track's vector, and tracks that sound
-alike have vectors close to each other. OUT/sound.bin holds them all: a line of JSON
+alike have vectors close to each other. OUT/sound-full.bin holds them all: a line of JSON
 {"dim": N, "ids": [track ids as in the app]}, then N signed bytes per track.
+OUT/sound.bin, the one for the app, is the same with the 64 numbers that say the most.
 
-Tracks already in OUT/sound.bin are kept, ones gone from the catalog are dropped, so a
+Tracks already in OUT/sound-full.bin are kept, ones gone from the catalog are dropped, so a
 run after new albums does only those, and an interrupted run goes on where it stopped.
 
 --source is the bucket's root, a folder or a URL. ffmpeg reads only the pieces it needs, from the
-lite copy when there is one. A few new albums can be read from a mount of the bucket; the whole
-library is four times faster downloaded first (rclone copy, 77 GB) than read over rclone serve http:
-
-  tools/make_sound.py --source ~/b2music
+lite copy when there is one. publish-sound.sh runs this for new albums over rclone serve http; the
+whole library is four times faster downloaded first (rclone copy, 77 GB).
 
 Needs ffmpeg and the Python packages torch, transformers and numpy.
 """
@@ -59,6 +58,19 @@ def save(path, vectors):
     os.replace(path + ".tmp", path)
 
 
+def shorter(vectors, dim):
+    """The vectors turned so that their first [dim] numbers (principal components) keep nearly all of the closeness."""
+    ids = list(vectors)
+    v = np.stack([vectors[i] for i in ids]).astype(np.float32)
+    v /= np.linalg.norm(v, axis=1, keepdims=True)
+    v = v @ np.linalg.eigh(v.T @ v)[1][:, ::-1][:, :dim]
+    return dict(zip(ids, as_bytes(v)))
+
+
+def as_bytes(v):
+    return np.round(v / np.abs(v).max(axis=1, keepdims=True) * 127).astype(np.int8)
+
+
 def pieces(source, t):
     """The three pieces of a track as an array of samples; shorter tracks repeat."""
     path = f"lite/{t['path']}.mp4" if t.get("lite") else f"music/{t['path']}"
@@ -94,7 +106,7 @@ class Clap:
         v = v.float().cpu().numpy()
         v /= np.linalg.norm(v, axis=1, keepdims=True)
         v = v.reshape(len(tracks), 3, -1).mean(axis=1)
-        return np.round(v / np.abs(v).max(axis=1, keepdims=True) * 127).astype(np.int8)
+        return as_bytes(v)
 
 
 def main():
@@ -108,13 +120,19 @@ def main():
 
     with gzip.open(a.catalog, "rt", encoding="utf-8") as fh:
         tracks = {track_id(t): t for al in json.load(fh)["albums"] for t in al["tracks"]}
-    out = os.path.join(a.out, "sound.bin")
+    out = os.path.join(a.out, "sound-full.bin")
     vectors = {i: v for i, v in load(out).items() if i in tracks}
     todo = [i for i in tracks if i not in vectors and tracks[i]["duration"] >= 5][:a.limit]
     print(f"in the catalog: {len(tracks)}, done: {len(vectors)}, to do: {len(todo)}", flush=True)
-    if not todo:
-        return save(out, vectors) if vectors else None
+    if todo:
+        analyze(todo, tracks, vectors, a, out)
+    if vectors:
+        save(out, vectors)
+        save(os.path.join(a.out, "sound.bin"), shorter(vectors, 64))
 
+
+def analyze(todo, tracks, vectors, a, out):
+    """Adds the vectors of [todo], saving them to [out] on the way."""
     model, failed, done, started = Clap(), 0, 0, time.time()
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
         for batch in itertools.batched(todo, 32):
