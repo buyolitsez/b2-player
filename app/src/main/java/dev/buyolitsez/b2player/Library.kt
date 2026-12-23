@@ -127,6 +127,11 @@ class Library(private val context: Context, private val cache: Cache, private va
     var catalogSha: String?
         get() = prefs.getString("catalogSha", null)
         set(v) { prefs.edit().putString("catalogSha", v).apply() }
+    /** How tracks sound, see [Sound]; not there until the bucket has it. */
+    val soundFile = File(context.filesDir, "sound.bin")
+    var soundSha: String?
+        get() = prefs.getString("soundSha", null)
+        set(v) { prefs.edit().putString("soundSha", v).apply() }
 
     private fun set(name: String) = prefs.getStringSet(name, emptySet())!!
 

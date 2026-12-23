@@ -84,7 +84,8 @@ def encode(src, dst, kbps):
     tmp = dst + ".part"
     r = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", src, "-map", "0:a:0", "-map_metadata", "0",
                         "-c:a", "libopus", "-b:a", f"{kbps}k", *MP4, tmp], capture_output=True, text=True)
-    if r.returncode != 0:
+    # A read from the bucket that breaks off leaves a short copy, and ffmpeg still exits with 0.
+    if r.returncode != 0 or "Input/output error" in r.stderr:
         if os.path.exists(tmp):
             os.remove(tmp)
         return r.stderr.strip().splitlines()[-1:] or ["ffmpeg failed"]

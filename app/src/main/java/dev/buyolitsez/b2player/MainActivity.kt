@@ -317,7 +317,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
         else -> false
     }
     // Screens without a list to search in, where the search button opens the Search tab.
-    val searchesLibrary = screen == Screen.Root && ui.tab != Tab.Search || screen is Screen.AlbumView || screen == Screen.HistoryView || screen == Screen.ObsessionsView
+    val searchesLibrary = screen == Screen.Root && ui.tab != Tab.Search || screen is Screen.AlbumView || screen == Screen.HistoryView || screen == Screen.ObsessionsView ||
+        screen is Screen.SimilarView
     // Screens that follow the library's like filter.
     val likeFiltered = screen == Screen.Root || screen is Screen.AlbumView || screen is Screen.ArtistView || screen is Screen.GenreView ||
         screen is Screen.FolderView || screen is Screen.PlaylistView
@@ -340,6 +341,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             is Screen.FolderView -> screen.path.substringAfterLast('/')
                             Screen.HistoryView -> "History and stats"
                             Screen.ObsessionsView -> "Obsessions"
+                            is Screen.SimilarView -> "Similar tracks"
                             Screen.Downloads -> "Downloads"
                             Screen.EqualizerView -> "Equalizer"
                             Screen.Assistant -> "Assistant"
@@ -469,6 +471,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             screen == Screen.LikedView -> LikedScreen(ui, full)
                             screen == Screen.HistoryView -> HistoryScreen(ui, full)
                             screen == Screen.ObsessionsView -> ObsessionsScreen(ui, full)
+                            screen is Screen.SimilarView -> SimilarScreen(ui, full, screen.track)
                             else -> when (ui.tab) {
                                 Tab.Library -> Column {
                                     Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {

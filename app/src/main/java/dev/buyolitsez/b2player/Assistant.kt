@@ -1,6 +1,7 @@
 package dev.buyolitsez.b2player
 
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +49,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 
 sealed interface ChatEntry {
     data class User(val text: String) : ChatEntry
@@ -119,21 +122,21 @@ class Assistant(private val ui: Ui) {
         }
     })
 
-    /** "Continue with assistant" is on: the assistant adds tracks to the end of the queue as it plays out. */
-    var radio by mutableStateOf(false); private set
-    /** The assistant is picking the next tracks. */
+    /** Tracks are added to the end of the queue as it plays out, picked by this; null when it just ends. */
+    var radio by mutableStateOf<Radio?>(null); private set
+    /** The next tracks are being picked. */
     var radioBusy by mutableStateOf(false); private set
     private var radioJob: Job? = null
 
-    fun startRadio() {
-        if (apiKey.isEmpty()) { ui.toast("Enter a Claude API key in Accounts"); return }
-        radio = true
+    fun startRadio(by: Radio) {
+        if (by == Radio.Assistant && apiKey.isEmpty()) { ui.toast("Enter a Claude API key in Accounts"); return }
+        radio = by
         moreRadio(ahead = Int.MAX_VALUE)
     }
 
     /** A new queue ends the radio: it continued the old one. */
     fun stopRadio() {
-        radio = false
+        radio = null
         radioJob?.cancel(); radioJob = null
         radioBusy = false
     }
@@ -141,7 +144,8 @@ class Assistant(private val ui: Ui) {
     /** Asks for the next tracks when the queue has at most [ahead] of them left to play. */
     fun moreRadio(ahead: Int = RADIO_AHEAD) {
         val cat = ui.app.catalog.value ?: return
-        if (!radio || radioBusy) return
+        val by = radio ?: return
+        if (radioBusy) return
         if (ui.queueIds.size - 1 - ui.currentIndex > ahead) return
         radioBusy = true
         chat.apiKey = apiKey
@@ -149,15 +153,16 @@ class Assistant(private val ui: Ui) {
         // Started lazily: the job is known before it can finish.
         val job = ui.scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val picks = chat.continueQueue(cat, RADIO_BATCH, liked)
-                AppLog.i("assistant", "Radio: ${picks.size} tracks")
-                if (picks.isEmpty()) { radio = false; ui.toast("The assistant found nothing to add") }
-                else ui.addToEnd(picks)
+                val picks = if (by == Radio.Similar) similarToQueue(cat, liked) else chat.continueQueue(cat, RADIO_BATCH, liked)
+                AppLog.i("assistant", "Radio: ${picks.size} tracks, $by")
+                if (picks.isEmpty()) { radio = null; ui.toast("Found nothing to add to the queue") }
+                // Waits for them to be in the queue: a request before that would count the old one as ending.
+                else ui.addToEnd(picks).join()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppLog.w("assistant", "Radio failed", e)
-                radio = false
+                radio = null
                 ui.toast("The assistant couldn't continue the queue: ${e.message}")
             } finally {
                 if (radioJob === coroutineContext[Job]) radioBusy = false
@@ -165,6 +170,22 @@ class Assistant(private val ui: Ui) {
         }
         radioJob = job
         job.start()
+    }
+
+    /** Tracks that sound like the end of the queue, one per artist: not in it and not played this week. Without a network only downloaded ones. */
+    private suspend fun similarToQueue(cat: Catalog, liked: Boolean?): List<Track> {
+        val sound = ui.app.sound() ?: return emptyList()
+        val queue = ui.queueIds
+        // ui.offline changes only with a sync.
+        val offline = ui.offline || ui.context.getSystemService(ConnectivityManager::class.java).activeNetwork == null
+        return withContext(Dispatchers.Default) {
+            val week = System.currentTimeMillis() - 7 * 86_400_000L
+            val skip = queue.toHashSet().apply { ui.app.history.all().forEach { if (it.time > week) add(it.trackId) } }
+            val downloaded = ui.library.downloadedCheck()
+            sound.closest(queue.takeLast(RADIO_BATCH).mapNotNull { cat.byId[it] }, cat.tracks.filter {
+                it.id !in skip && (liked == null || ui.library.isLiked(it) == liked) && (!offline || downloaded(it))
+            }).perArtist(1).take(RADIO_BATCH)
+        }
     }
 
     fun clear() {
@@ -209,7 +230,13 @@ class Assistant(private val ui: Ui) {
     }
 }
 
-/** Tracks the assistant adds at a time; how many left to play make it add more, or when the queue is scrolled to the end. */
+/** What picks the tracks that continue the queue. */
+enum class Radio(val start: String, val on: String) {
+    Assistant("Continue with assistant", "The assistant continues the queue"),
+    Similar("Continue with similar tracks", "Similar tracks continue the queue"),
+}
+
+/** Tracks the radio adds at a time; how many left to play make it add more, or when the queue is scrolled to the end. */
 private const val RADIO_BATCH = 8
 private const val RADIO_AHEAD = 3
 const val RADIO_SCROLL_AHEAD = 30
