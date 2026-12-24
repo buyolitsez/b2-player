@@ -78,9 +78,9 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
     fun ColumnScope.details(fill: Boolean) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(t.title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(t.title, Modifier.copyOnHold(ui, t.title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(t.artist, style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = Color(0xFFC9C9C9),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { ui.open(Screen.ArtistView(t.album.artist), Tab.Library) })
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.copyOnHold(ui, t.artist) { ui.open(Screen.ArtistView(t.album.artist), Tab.Library) })
             }
             if (ui.currentObsession()?.trackId == t.id)
                 SmallIcon(Icons.Default.AutoAwesome, accent, 20.dp, Modifier.offset(x = 10.dp)) { ui.open(Screen.ObsessionsView, Tab.Playlists) }
@@ -202,7 +202,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             // Close, the album it plays from, search, the track menu.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SmallIcon(Icons.Default.KeyboardArrowDown, white, 30.dp) { ui.nowOpen = false }
-                Column(Modifier.weight(1f).clickable { ui.open(Screen.AlbumView(t.album), Tab.Library) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.weight(1f).copyOnHold(ui, t.album.title) { ui.open(Screen.AlbumView(t.album), Tab.Library) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("FROM THE ALBUM", style = MaterialTheme.typography.labelSmall, color = Color(0xFFC9C9C9))
                     Text(t.album.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

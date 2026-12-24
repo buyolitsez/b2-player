@@ -1,5 +1,7 @@
 package dev.buyolitsez.b2player
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -657,6 +659,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             .onSuccess { version++ }
             .onFailure { AppLog.e("delete", "Delete from bucket failed", it); toast("Couldn't delete: ${it.message}") }
     }
+
+    /** Android 13+ itself shows what was copied. */
+    fun copy(text: String) = context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
 
     /**
      * Sends the track's file itself to another app: a copy of the download, of the player's cache, or of the
