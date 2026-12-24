@@ -56,6 +56,6 @@ rclone copy "$OUT/lyrics" "$REMOTE/lyrics" --fast-list --transfers 16
 wait $covers_pid
 # Tracks deleted or renamed while this ran (light copies take long to encode) would come back: once more, from the new catalog.
 rclone copyto "$REMOTE/catalog.json.gz" "$OUT/current-catalog.json.gz"
-cmp -s "$OUT/current-catalog.json.gz" "$OUT/previous-catalog.json.gz" || exec "$0"
+cmp -s "$OUT/current-catalog.json.gz" "$OUT/previous-catalog.json.gz" || exec "$here/publish-catalog.sh"
 # the catalog goes last, when the covers and lyrics it names are in the bucket
 rclone copyto "$OUT/catalog.json.gz" "$REMOTE/catalog.json.gz"
