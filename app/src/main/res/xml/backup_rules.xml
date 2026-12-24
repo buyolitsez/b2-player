@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Android 12 and newer backs up: the settings, without the sign-ins. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="b2.xml" />
+        <exclude domain="sharedpref" path="assistant.xml" />
+        <exclude domain="sharedpref" path="lastfm.xml" />
+    </cloud-backup>
+</data-extraction-rules>

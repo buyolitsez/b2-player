@@ -30,6 +30,9 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
 
+      - name: Test the tools
+        run: tools/sync-music-test.sh
+
       - name: Build
         run: ./gradlew :core:test assembleRelease
 
