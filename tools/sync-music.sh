@@ -40,6 +40,6 @@ else
   # one rclone for all the folders: 8 files at a time across albums, and a slow file does not hold up the next album;
   # the list takes the place of the excludes above (rclone allows no other filters with it)
   list="$(mktemp)"; trap 'rm -f "$list"' EXIT
-  (cd "$MUSIC" && find "${only[@]}" -type f ! -name .DS_Store ! -name "._*" ! -name "*.parts") > "$list"
+  (cd "$MUSIC" && find "${only[@]/#/./}" -type f ! -name .DS_Store ! -name "._*" ! -name "*.parts" | sed "s|^\./||") > "$list"
   rclone copy "$MUSIC" "$REMOTE/music" --files-from-raw "$list" "${common[@]}" ${flags[@]+"${flags[@]}"}
 fi
