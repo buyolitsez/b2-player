@@ -381,7 +381,7 @@ private fun markdown(text: String, onItem: (label: String, url: String) -> (() -
                     val item = onItem(label, url)
                     when {
                         item != null -> withLink(LinkAnnotation.Clickable(url, linkStyle) { item() }) { append(label) }
-                        url.startsWith("http") -> withLink(LinkAnnotation.Url(url, linkStyle)) { append(label) }
+                        url.startsWith("http") -> withLink(LinkAnnotation.Url(url, linkStyle)) { append(webLinkText(label, url)) }
                         else -> append(label)
                     }
                 }

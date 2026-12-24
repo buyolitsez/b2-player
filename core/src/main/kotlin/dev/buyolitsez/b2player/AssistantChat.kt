@@ -226,3 +226,9 @@ class AssistantChat(private val host: AssistantHost) {
         """.trimIndent()
     }
 }
+
+/** The text of a web link in a reply, with the site it opens. */
+fun webLinkText(label: String, url: String): String {
+    val site = runCatching { java.net.URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
+    return if (label == site || label == url) label else "$label ($site)"
+}
