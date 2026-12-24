@@ -67,12 +67,6 @@ def test_play_on_the_computer_what_the_phone_paused(bucket, mac, phone):
     written(bucket, "mac", playing=False)
     # while the phone still has the computer playing, an album plays there
     until("the phone takes the pause over", lambda: re.search(r"Take over \d+ tracks from mac at 0$", phone.log(), re.M))
-    # TEMPORARY
-    import time
-    for _ in range(4):
-        x = phone.ui.dump_hierarchy()
-        print("SCREEN", [v for v in re.findall(r'(?:text|content-desc)="([^"]+)"', x)], "exists:", phone.ui(textContains=title(SECOND[0])).exists, phone.ui(description="Pause").exists)
-        time.sleep(1)
     phone.play_album("First")
     plays(phone, FIRST[0])
     phone.tap("Pause")
