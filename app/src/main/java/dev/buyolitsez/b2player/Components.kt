@@ -2,6 +2,7 @@ package dev.buyolitsez.b2player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -218,6 +219,17 @@ fun ScreenTitle(s: String, subtitle: String? = null) {
         Text(s, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (subtitle != null) Text(subtitle, Modifier.padding(start = 10.dp, bottom = 5.dp), style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1)
     }
+}
+
+/** Long press copies [text], the name shown here; a tap does [onClick], if there is any. */
+@UnstableApi
+@Composable
+fun Modifier.copyOnHold(ui: Ui, text: String, onClick: (() -> Unit)? = null): Modifier {
+    val haptic = LocalHapticFeedback.current
+    return combinedClickable(
+        interactionSource = null, indication = if (onClick != null) LocalIndication.current else null, onLongClickLabel = "Copy",
+        onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); ui.copy(text) }, onClick = onClick ?: {},
+    )
 }
 
 /** A row of the track actions sheet. */

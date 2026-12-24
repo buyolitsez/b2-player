@@ -484,10 +484,10 @@ fun AlbumScreen(ui: Ui, a: Album) {
                     Cover(ui, a.cover, 232.dp, Modifier.shadow(16.dp, RoundedCornerShape(8.dp)), RoundedCornerShape(8.dp))
                 }
                 Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
-                    Text(a.title, style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(a.title, Modifier.copyOnHold(ui, a.title), style = MaterialTheme.typography.headlineMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Text(
                         a.artist, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.clickable { ui.open(Screen.ArtistView(a.artist), Tab.Library) }.padding(vertical = 4.dp),
+                        modifier = Modifier.copyOnHold(ui, a.artist) { ui.open(Screen.ArtistView(a.artist), Tab.Library) }.padding(vertical = 4.dp),
                     )
                     Text(
                         listOfNotNull(a.year?.toString(), "${a.tracks.size} tracks", formatTime(a.duration)).joinToString(" · "),
