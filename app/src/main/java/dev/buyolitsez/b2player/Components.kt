@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -234,13 +236,13 @@ fun Modifier.copyOnHold(ui: Ui, text: String, onClick: (() -> Unit)? = null): Mo
 
 /** A row of the track actions sheet. */
 @Composable
-fun MenuItem(text: String, icon: ImageVector, close: () -> Unit, action: () -> Unit) {
+fun MenuItem(text: String, icon: ImageVector, close: () -> Unit, color: Color? = null, action: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable { close(); action() }.padding(horizontal = 24.dp).height(50.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(22.dp), tint = Muted)
-        Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+        Icon(icon, null, Modifier.size(22.dp), tint = color ?: Muted)
+        Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge, color = color ?: Color.Unspecified)
     }
 }
 
@@ -373,7 +375,7 @@ fun TrackSheet(ui: Ui) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val close = { ui.trackMenu = null }
     ModalBottomSheet(close, sheetState = sheet, containerColor = Color(0xFF1A1A1A)) {
-        Column(Modifier.padding(bottom = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Row(Modifier.padding(start = 20.dp, end = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Cover(ui, t.album.cover, 52.dp)
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
@@ -409,7 +411,7 @@ fun TrackSheet(ui: Ui) {
             if (here != Screen.FolderView(t.album.dir)) MenuItem("Show folder", Icons.Default.Folder, close) { ui.open(Screen.FolderView(t.album.dir), Tab.Library) }
             MenuItem("Share", Icons.Default.Share, close) { ui.share(t) }
             MenuItem("Track info", Icons.Default.Info, close) { ui.trackInfo = t }
-            MenuItem("Delete from bucket", Icons.Default.DeleteForever, close) { ui.deleting = Ui.DeleteRequest(t.title, listOf(t), false) }
+            MenuItem("Delete from bucket", Icons.Default.DeleteForever, close, MaterialTheme.colorScheme.error) { ui.deleting = Ui.DeleteRequest(t.title, listOf(t), false) }
         }
     }
 }

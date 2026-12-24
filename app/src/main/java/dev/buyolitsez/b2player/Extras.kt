@@ -4,7 +4,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -17,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -97,9 +100,9 @@ private fun LyricRow(text: String, translation: String?, color: Color, weight: F
 @UnstableApi
 @Composable
 private fun SyncedLyrics(ui: Ui, lines: List<LyricLine>, translation: List<String>?, source: String, note: String?, toggle: () -> Unit) {
-    val c = ui.controller ?: return
+    val c = ui.controller
     var pos by remember { mutableLongStateOf(0L) }
-    VisibleEffect(c) { while (true) { pos = ui.remote.position(c); delay(200) } }
+    VisibleEffect(c) { while (c != null) { pos = ui.remote.position(c); delay(200) } }
     val current = lines.indexOfLast { it.ms <= pos }
     val state = rememberLazyListState()
     val top = if (note != null) 1 else 0
@@ -119,7 +122,7 @@ private fun SyncedLyrics(ui: Ui, lines: List<LyricLine>, translation: List<Strin
                 line.text, translation?.getOrNull(i),
                 color = if (i == current) MaterialTheme.colorScheme.primary else if (i < current) Muted else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f),
                 weight = if (i == current) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier.combinedClickable(onLongClick = { c.seekTo(line.ms) }, onClick = toggle).padding(vertical = 6.dp),
+                modifier = Modifier.combinedClickable(onLongClick = { c?.let { ui.remote.seek(it, line.ms) } }, onClick = toggle).padding(vertical = 6.dp),
             )
         }
         item { Text("Source: $source · hold a line to jump", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodySmall, color = Muted) }
@@ -168,7 +171,7 @@ fun EqualizerScreen(ui: Ui) {
 fun SleepTimerDialog(ui: Ui, dismiss: () -> Unit) {
     val app = ui.app
     val t = ui.currentId?.let { app.catalog.value?.byId?.get(it) }
-    // null: the main list; otherwise the "After N minutes" or "After N tracks" picker.
+    // null: the main list; otherwise the picker of another number of minutes or tracks.
     var picker by remember { mutableStateOf<String?>(null) }
     var custom by remember(picker) { mutableStateOf("") }
     fun set(apply: () -> Unit) {
@@ -181,24 +184,29 @@ fun SleepTimerDialog(ui: Ui, dismiss: () -> Unit) {
         Text(text, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp))
     AlertDialog(
         dismiss, containerColor = Gray2,
-        title = { Text(when (picker) { "minutes" -> "Pause after minutes"; "tracks" -> "Pause after tracks"; else -> "Sleep timer" }) },
+        title = { Text(when (picker) { "minutes" -> "Pause after"; "tracks" -> "Pause after tracks"; else -> "Sleep timer" }) },
         text = {
             Column {
                 when (picker) {
                     null -> {
-                        Option("After N minutes…") { picker = "minutes" }
-                        Option("After N tracks…") { picker = "tracks" }
+                        sleepLabel(ui)?.let { Text(it, Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.primary) }
+                        listOf(listOf(10, 15, 30), listOf(45, 60, 90)).forEach { row ->
+                            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                row.forEach { m ->
+                                    Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF2C2C2C)).clickable { minutes(m) }, Alignment.Center) {
+                                        Text("$m min", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
                         if (t != null) {
                             Option("End of this track") { set { app.stopAfterId.value = t.id } }
                             Option("End of this album") { set { app.sleepAfterAlbum.value = t.album.id } }
                         }
+                        Option("After some tracks…") { picker = "tracks" }
+                        Option("Other time…") { picker = "minutes" }
                     }
-                    "minutes" -> listOf(10, 15, 30, 45, 60, 90).forEach { m -> Option("$m minutes") { minutes(m) } }
-                    else -> {
-                        Option("0 · after this track") { tracks(0) }
-                        Option("1 · after the next one") { tracks(1) }
-                        listOf(3, 5).forEach { n -> Option(moreTracks(n)) { tracks(n) } }
-                    }
+                    "tracks" -> listOf(1, 3, 5).forEach { n -> Option(moreTracks(n)) { tracks(n) } }
                 }
                 if (picker != null) {
                     val n = custom.toIntOrNull()
@@ -206,7 +214,7 @@ fun SleepTimerDialog(ui: Ui, dismiss: () -> Unit) {
                         OutlinedTextField(custom, { custom = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true,
                             label = { Text("Custom") }, suffix = { Text(if (picker == "minutes") "min" else "tracks") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        TextButton({ if (picker == "minutes") minutes(n!!) else tracks(n!!) }, enabled = n != null && (n > 0 || picker == "tracks")) { Text("Set") }
+                        TextButton({ if (picker == "minutes") minutes(n!!) else tracks(n!!) }, enabled = n != null && n > 0) { Text("Set") }
                     }
                 }
             }

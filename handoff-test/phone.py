@@ -84,6 +84,7 @@ class Phone:
         """Opens Now playing with a tap on the notification's intent."""
         self.shell(f"am start -W -n {APP}/.MainActivity --ez openNowPlaying true")
         assert self.ui(description="Devices").wait(timeout=15)
+        time.sleep(1)  # it slides up; a tap meanwhile would land beside the button
 
     def play_album(self, name, button="Play"):
         self.ui(text=name).click()

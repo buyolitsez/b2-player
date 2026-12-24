@@ -562,7 +562,7 @@ class PlaybackService : MediaSessionService() {
     // which leaves the foreground once the pause is over 10 min old. While paused, rebuild through
     // onUpdateNotification instead: the cover is cached by then.
     private inner class KeepForegroundProvider : MediaNotification.Provider {
-        private val default = DefaultMediaNotificationProvider(this@PlaybackService)
+        private val default = DefaultMediaNotificationProvider(this@PlaybackService).apply { setSmallIcon(R.drawable.ic_notification) }
         override fun createNotification(
             session: MediaSession, buttons: ImmutableList<CommandButton>,
             actions: MediaNotification.ActionFactory, callback: MediaNotification.Provider.Callback,
