@@ -310,7 +310,7 @@ fun SettingSwitch(title: String, subtitle: String?, value: Boolean, enabled: Boo
         Modifier.fillMaxWidth().background(Gray1).clickable(enabled) { onChange(!value) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else Muted)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
@@ -341,7 +341,7 @@ fun <T> SettingChoice(title: String, subtitle: String?, options: List<T>, value:
         Modifier.fillMaxWidth().background(Gray1).clickable { open = true }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
         }

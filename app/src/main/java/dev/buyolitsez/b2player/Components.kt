@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -81,7 +82,8 @@ fun Cover(ui: Ui, key: String?, size: Dp?, modifier: Modifier = Modifier, shape:
     val m = (if (size != null) modifier.size(size) else modifier.aspectRatio(1f)).clip(shape).background(Gray2)
     Box(m, Alignment.Center) {
         val b = bmp
-        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        // The thin line keeps a black cover visible on the black background.
+        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize().border(1.dp, Color.White.copy(alpha = 0.1f), shape), contentScale = ContentScale.Crop)
         else Icon(Icons.Default.Album, null, tint = Muted)
     }
 }
