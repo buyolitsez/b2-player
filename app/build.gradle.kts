@@ -24,14 +24,12 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild { ndkBuild { arguments += "FFMPEG=${ffmpegApeDir.get().asFile}" } }
     }
-    // CI signs with the Mac's debug key from a file named by DEBUG_KEYSTORE_FILE, so the phone accepts updates.
-    signingConfigs { getByName("debug") { System.getenv("DEBUG_KEYSTORE_FILE")?.let { storeFile = file(it) } } }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("debug") // CI signs again with the Mac's debug key (release.yml)
         }
     }
     compileOptions {
