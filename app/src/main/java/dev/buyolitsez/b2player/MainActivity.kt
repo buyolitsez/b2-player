@@ -342,10 +342,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                     title = {
                         val title = when (screen) {
                             // These screens show their name in a large header of their own.
-                            is Screen.AlbumView, is Screen.PlaylistView, Screen.LikedView, Screen.Settings, Screen.Accounts, is Screen.AddAlbumsView -> ""
-                            is Screen.ArtistView -> screen.name
-                            is Screen.GenreView -> screen.name.ifEmpty { NO_GENRE }
-                            is Screen.FolderView -> screen.path.substringAfterLast('/')
+                            is Screen.AlbumView, is Screen.ArtistView, is Screen.GenreView, is Screen.FolderView, is Screen.PlaylistView, Screen.LikedView,
+                            Screen.Settings, Screen.Accounts, is Screen.AddAlbumsView -> ""
                             Screen.HistoryView -> "History and stats"
                             Screen.ObsessionsView -> "Obsessions"
                             is Screen.SimilarView -> "Similar tracks"
@@ -354,7 +352,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             Screen.Assistant -> "Assistant"
                             Screen.Root -> ui.tab.title
                         }
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        // The bar starts its title 4 dp left of where the lists start.
+                        Text(title, Modifier.padding(start = if (root) 4.dp else 0.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = if (root) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.titleLarge)
                     },
                     navigationIcon = { if (stack.size > 1) IconButton({ ui.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },

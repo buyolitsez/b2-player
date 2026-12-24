@@ -83,7 +83,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
             if (!it) DownloadWorker.cancelAuto(ui.context)
             else ui.app.scope.launch(Dispatchers.IO) { runCatching { ui.app.downloadMissingLiked() }.onFailure { AppLog.w("download", "Liked downloads check failed", it) } }
         }
-        SettingSwitch("…only on Wi-Fi", "Automatic downloads wait for an unmetered network", p.autoWifiOnly, enabled = p.autoDownloadLiked.value)
+        SettingSwitch("Liked tracks only on Wi-Fi", "Automatic downloads wait for an unmetered network", p.autoWifiOnly, enabled = p.autoDownloadLiked.value)
         SettingSwitch("Remove download when unliked", "Unliking deletes the copy on the phone", p.deleteOnUnlike)
         SettingSwitch("Manual downloads only on Wi-Fi", "Download buttons wait for Wi-Fi", p.manualWifiOnly)
         if (cat != null) {
@@ -93,7 +93,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
                 when {
                     sizes == null -> "…"
                     missing.isEmpty() -> "Everything liked is on the phone"
-                    else -> "${missing.size} tracks, ${formatSize(missing.distinctBy { it.path }.sumOf { it.size })}"
+                    else -> "${plural(missing.size, "track")}, ${formatSize(missing.distinctBy { it.path }.sumOf { it.size })}"
                 },
             ) {
                 if (missing.isNotEmpty()) {
@@ -131,7 +131,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
             { n -> Tab.valueOf(n).title }) { p.startTab.set(it) }
         SettingSwitch("Swipe actions", "Swipe right: play next; swipe left: add to queue or remove", p.swipeActions)
         SettingSwitch("Colors from album art", "Tint the player with the cover of the current album", p.coverTint)
-        SettingAction("Reload library", cat?.let { "${it.albums.size} albums, ${it.tracks.size} tracks" }) { ui.refreshCatalog() }
+        SettingAction("Reload library", cat?.let { "${plural(it.albums.size, "album")}, ${plural(it.tracks.size, "track")}" }) { ui.refreshCatalog() }
         }
 
         // ---------- history ----------
@@ -164,7 +164,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
                 style = MaterialTheme.typography.bodySmall, color = Muted)
             Slider(cacheGb, { cacheGb = it }, valueRange = 1f..50f, steps = 48, onValueChangeFinished = { p.cacheGb.set(cacheGb.toInt()) })
         }
-        SettingAction("Clear stream cache", "Downloads are kept") { ui.library.clearCache(); ui.version++; ui.toast("Cache cleared") }
+        SettingAction("Clear stream cache", "Downloads are kept") { ui.library.clearCache(); ui.version++ }
         }
 
         SettingsGroup("Diagnostics") {
@@ -173,7 +173,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
         SettingAction("Upload logs now", "Log on the phone: ${sizes?.let { formatSize(it.logBytes) } ?: "…"}, never more than about 1.5 MB") {
             AppLog.i("app", "Manual log upload"); app.uploadLogs(force = true); ui.toast("Uploading logs")
         }
-        SettingAction("Clear logs", null) { AppLog.clear(); ui.version++; ui.toast("Logs cleared") }
+        SettingAction("Clear logs", null) { AppLog.clear(); ui.version++ }
         }
 
         SettingsGroup("About") {
@@ -215,7 +215,7 @@ fun AccountsScreen(ui: Ui) {
                     visualTransformation = PasswordVisualTransformation())
                 OutlinedTextField(bucket, { bucket = it }, Modifier.fillMaxWidth(), label = { Text("Bucket") }, singleLine = true)
                 Pill("Save and reload library", active = true) {
-                    app.b2.settings = B2.Settings(keyId, appKey, bucket); ui.refreshCatalog(); ui.toast("Saved")
+                    app.b2.settings = B2.Settings(keyId, appKey, bucket); ui.refreshCatalog()
                 }
             }
         }
@@ -223,9 +223,16 @@ fun AccountsScreen(ui: Ui) {
         SettingsGroup("Last.fm") {
         val lf = app.lastFm
         if (lf.connected) {
+            var confirmLogout by remember { mutableStateOf(false) }
             SettingSwitch("Scrobble", "After half the track or 4 minutes", lf.scrobbleEnabled) { lf.scrobbleEnabled = it; ui.version++ }
             SettingSwitch("Send “Now playing”", null, lf.nowPlayingEnabled) { lf.nowPlayingEnabled = it; ui.version++ }
-            SettingAction("Signed in as ${lf.user}", "${lf.pendingCount} scrobbles waiting to be sent. Tap to sign out") { ui.lastFmLogout() }
+            SettingAction("Signed in as ${lf.user}", "${plural(lf.pendingCount, "scrobble")} waiting to be sent. Tap to sign out") { confirmLogout = true }
+            if (confirmLogout) AlertDialog(
+                { confirmLogout = false }, containerColor = Gray2, title = { Text("Sign out of Last.fm?") },
+                text = { Text("Signing in again needs the password.") },
+                confirmButton = { TextButton({ confirmLogout = false; ui.lastFmLogout() }) { Text("Sign out") } },
+                dismissButton = { TextButton({ confirmLogout = false }) { Text("Cancel") } },
+            )
         } else {
             var apiKey by remember { mutableStateOf(lf.apiKey) }
             var secret by remember { mutableStateOf(lf.secret) }
@@ -252,7 +259,7 @@ fun AccountsScreen(ui: Ui) {
             Text("Soulseek search and .torrent files go through the computer: cmus-b2-add --serve there, over Tailscale.",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
             OutlinedTextField(server, { server = it }, Modifier.fillMaxWidth(), label = { Text("Computer (host:port)") }, singleLine = true)
-            Pill("Save", active = true) { app.prefs.soulseekServer.set(server.trim()); ui.toast("Saved") }
+            Pill("Save", active = true, enabled = server.trim() != app.prefs.soulseekServer.value) { app.prefs.soulseekServer.set(server.trim()) }
         }
 
         // ---------- assistant ----------
@@ -264,7 +271,7 @@ fun AccountsScreen(ui: Ui) {
                 style = MaterialTheme.typography.bodySmall, color = Muted)
             OutlinedTextField(claudeKey, { claudeKey = it }, Modifier.fillMaxWidth(), label = { Text("Claude API key") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation())
-            Pill("Save", active = true) { ui.assistant.apiKey = claudeKey; ui.version++; ui.toast("Saved") }
+            Pill("Save", active = true, enabled = claudeKey != ui.assistant.apiKey) { ui.assistant.apiKey = claudeKey; ui.version++ }
         }
         }
     }
@@ -303,7 +310,7 @@ fun SettingSwitch(title: String, subtitle: String?, value: Boolean, enabled: Boo
         Modifier.fillMaxWidth().background(Gray1).clickable(enabled) { onChange(!value) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else Muted)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
@@ -334,7 +341,7 @@ fun <T> SettingChoice(title: String, subtitle: String?, options: List<T>, value:
         Modifier.fillMaxWidth().background(Gray1).clickable { open = true }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
         }
@@ -365,6 +372,8 @@ fun DownloadsScreen(ui: Ui, cat: Catalog) {
     val total = downloaded?.sumOf { (_, t) -> t.distinctBy { it.path }.sumOf { it.size } } ?: 0
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
+    var removing by remember { mutableStateOf<Pair<Album, List<Track>>?>(null) }
+    removing?.let { (a, t) -> DownloadDialog(ui, a.id, a.title, t, remove = true) { removing = null } }
     Column {
         FilterField(ui, q) { q = it }
         LazyColumn(contentPadding = listPadding()) {
@@ -391,20 +400,20 @@ fun DownloadsScreen(ui: Ui, cat: Catalog) {
             }
             item { SectionTitle("On this phone") }
             val list = downloaded?.filterBy(fq) { it.first.searchKey }
-            if (list == null) item { Text("Counting…", Modifier.padding(20.dp), color = Muted) }
-            else if (list.isEmpty()) item { Text("Nothing downloaded yet", Modifier.padding(20.dp), color = Muted) }
+            if (list == null) item { Note("Counting…") }
+            else if (list.isEmpty()) item { Note(if (q.isBlank()) "Nothing downloaded yet" else "Nothing found for “${q.trim()}”") }
             else items(list, key = { it.first.id }) { (a, t) ->
                 Row(
                     Modifier.fillMaxWidth().clickable { ui.open(Screen.AlbumView(a)) }.padding(start = 20.dp, end = 4.dp).height(64.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Cover(ui, a.cover, 48.dp)
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
                         Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                         Text("${a.artist} · ${t.size} of ${a.tracks.size} · ${formatSize(t.distinctBy { it.path }.sumOf { it.size })}",
                             style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
                     }
-                    SmallIcon(Icons.Default.Delete) { ui.deleteDownloads(t) }
+                    SmallIcon(Icons.Default.Delete, description = "Remove download") { removing = a to t }
                 }
             }
         }

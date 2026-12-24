@@ -52,7 +52,7 @@ fun RecentTab(ui: Ui, cat: Catalog) {
 @UnstableApi
 fun LazyListScope.recentItems(ui: Ui, cat: Catalog, onPlay: () -> Unit) {
     val list = ui.recentShown
-    if (list.isEmpty()) item { Text("Nothing played yet", Modifier.padding(20.dp), color = Muted) }
+    if (list.isEmpty()) item { Note("Nothing played yet") }
     items(list, key = { it.session }) { q -> RecentRow(ui, cat, q, onPlay) }
 }
 
@@ -65,7 +65,7 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
     val album = q.source.removePrefix("album:").takeIf { q.source.startsWith("album:") }?.let { id -> cat.albums.find { it.id == id } }
         ?: q.ids.firstNotNullOfOrNull { id -> cat.byId[id]?.album?.takeIf { it.title == q.name } }
     val name = q.name.ifEmpty { queueName(q.ids.mapNotNull { cat.byId[it] }) }
-    val info = listOfNotNull(track?.title, q.device.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase), playedAt(q.time)).joinToString(" · ")
+    val played = listOfNotNull(q.device.takeIf { it.isNotEmpty() }?.replaceFirstChar(Char::uppercase), playedAt(q.time)).joinToString(" · ")
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     Box {
@@ -76,10 +76,14 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
             ).padding(horizontal = 20.dp).height(64.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Cover(ui, (album ?: track?.album)?.cover, 44.dp)
-            Column(Modifier.padding(start = 14.dp).weight(1f)) {
+            Cover(ui, (album ?: track?.album)?.cover, 48.dp)
+            Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text(info, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // A long title is cut before the device and time, not after them.
+                Row {
+                    if (track != null) Text(track.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (track != null) " · $played" else played, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1)
+                }
             }
         }
         DropdownMenu(menu, { menu = false }, containerColor = Gray2) {

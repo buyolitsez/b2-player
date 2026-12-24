@@ -37,6 +37,7 @@ fun DiscoverTab(ui: Ui, cat: Catalog) {
         suggest(cat, ui.app.history.all(), ui.library::isLiked, { ui.app.ratings.get(it.id) }, System.currentTimeMillis(), day)
     }
     LazyColumn(contentPadding = listPadding()) {
+        if (s.fresh.isEmpty() && s.loved.isEmpty() && s.unheard.isEmpty() && s.likes.isEmpty()) item { Note("Nothing to suggest today") }
         albums(ui, "New, not played yet", s.fresh)
         albums(ui, "Rated 8 and up, not played lately", s.loved)
         albums(ui, "Unheard, by artists you rated high", s.unheard)
@@ -89,7 +90,7 @@ fun SimilarScreen(ui: Ui, cat: Catalog, track: Track) {
     val name = "Similar to ${track.title}"
     val all = remember(found) { listOf(track) + found }
     LazyColumn(contentPadding = listPadding()) {
-        item { Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, "similar:${track.id}", name, all, count = true) } }
+        item { Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, "similar:${track.id}", name, all, count = true) } }
         itemsIndexed(all, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(all, i, name = name) }) }
     }
 }
