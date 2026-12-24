@@ -28,9 +28,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -81,9 +83,9 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
         }
     }
     fun seek(to: Long) { pos = to.coerceIn(0, dur); c?.let { ui.remote.seek(it, pos) } }
-    // Title, buttons, seek bar, "Next".
+    // Title, buttons, seek bar and, [gap] below them, "Next".
     @Composable
-    fun details() {
+    fun details(gap: Dp) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(t.title, Modifier.copyOnHold(ui, t.title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -111,7 +113,12 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
             onValueChange = { dragging = it },
             // Keeps the thumb where it was let go instead of the old position until the next poll.
             onValueChangeFinished = { dragging?.let { seek((it * dur).toLong()) }; dragging = null },
-            modifier = Modifier.height(20.dp),
+            // The line runs from edge to edge of the cover; Slider itself ends it half a thumb short of its sides.
+            modifier = Modifier.height(20.dp).layout { m, c ->
+                val half = 6.dp.roundToPx()
+                val p = m.measure(c.copy(minWidth = c.maxWidth + 2 * half, maxWidth = c.maxWidth + 2 * half))
+                layout(c.maxWidth, p.height) { p.place(-half, 0) }
+            },
             // Slider lays the thumb out at least 16dp tall and puts a smaller one at the top, above the line.
             thumb = { Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(12.dp).background(white, CircleShape)) } },
             track = { st ->
@@ -165,7 +172,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
                 }
             }
         }
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(gap))
         // Where it plays, and one pill that opens the queue and shows what plays next.
         val next = ui.nextId?.let { cat.byId[it] }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -235,7 +242,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
                 // Landscape: cover on the left, everything else scrolls on the right.
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     art(Modifier.size(coverSize))
-                    Column(Modifier.weight(1f).padding(start = 24.dp).verticalScroll(rememberScrollState())) { details() }
+                    Column(Modifier.weight(1f).padding(start = 24.dp).verticalScroll(rememberScrollState())) { details(12.dp) }
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -243,7 +250,7 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
                     // The free space goes under the cover, so the buttons stay put when a title takes two lines,
                     // and a low window makes the cover smaller.
                     Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), Alignment.TopCenter) { art(Modifier.aspectRatio(1f)) }
-                    details()
+                    details(52.dp)
                 }
             }
         }
@@ -421,7 +428,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
             }
             FilterField(searchTaps, { searchTaps = it }, q) { q = it }
             Box(Modifier.weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                // The end stays clear of the "Now playing" pill.
+                LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 40.dp)) {
                     if (showRecent) recentItems(ui, cat) { showRecent = false }
                     if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
                     items(rows, key = { keys[it] }) { i ->
@@ -442,7 +450,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                     if (shown.isEmpty() || at in shown) null else at > shown.last()
                 } }
                 if (drag) below?.let { down ->
-                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(8.dp, CircleShape)) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(8.dp, CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) {
                         Pill("Now playing", if (down) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward) {
                             scope.launch { listState.scrollToItem(at + if (showRecent) ui.recentShown.size.coerceAtLeast(1) else 0) }
                         }
