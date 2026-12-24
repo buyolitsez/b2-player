@@ -278,8 +278,8 @@ fun AssistantScreen(ui: Ui) {
                 }
             }
             items(a.entries) { e -> ChatBubble(ui, e) }
-            item { if (a.busy) Text("…", color = Muted) }
-            items(a.queued) { Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) { Text(it, Modifier.clip(RoundedCornerShape(12.dp)).background(Gray1).padding(10.dp, 6.dp), color = Muted) } }
+            item { if (a.busy) CircularProgressIndicator(Modifier.size(18.dp), color = Muted, strokeWidth = 2.dp) }
+            items(a.queued) { Box(Modifier.fillMaxWidth(), Alignment.CenterEnd) { Text(it, Modifier.clip(RoundedCornerShape(18.dp)).background(Gray1).padding(14.dp, 9.dp), color = Muted) } }
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(input, { input = it }, Modifier.weight(1f), placeholder = { Text("Message", color = Faint) }, maxLines = 4,
@@ -324,7 +324,7 @@ private fun ChatBubble(ui: Ui, e: ChatEntry) {
         }
         is ChatEntry.Took -> Text(if (e.ms < 1000) "${e.ms} ms" else "${e.ms / 100 / 10.0} s",
             style = MaterialTheme.typography.labelSmall, color = Muted)
-        is ChatEntry.Confirm -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Gray1).padding(10.dp)) {
+        is ChatEntry.Confirm -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Gray1).padding(14.dp)) {
             Text(e.change.title, fontWeight = FontWeight.Bold)
             e.change.tracks.take(12).forEach { Text("${it.artist} — ${it.title}", style = MaterialTheme.typography.bodySmall, color = Muted) }
             if (e.change.tracks.size > 12) Text("and ${e.change.tracks.size - 12} more", style = MaterialTheme.typography.bodySmall, color = Muted)

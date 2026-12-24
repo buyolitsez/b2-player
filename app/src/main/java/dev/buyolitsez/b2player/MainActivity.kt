@@ -16,7 +16,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -524,9 +531,19 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
             }
         }
         // Now playing and the queue cover everything; the empty click keeps taps from reaching the tabs below.
+        // Each slides up over what is below it and back down.
         val c = cat
-        if (ui.nowOpen && c != null) Box(Modifier.fillMaxSize().nestedScroll(hideKeyboardOnScroll).clickable(remember { MutableInteractionSource() }, null) {}) {
-            if (ui.queueOpen) QueueScreen(ui, c) else NowPlayingScreen(ui, c)
+        AnimatedVisibility(ui.nowOpen && c != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
+            val lyrics = remember { mutableStateOf(false) }
+            // Closing both at once slides the queue away as it is, without Now playing showing in between.
+            var queue by remember { mutableStateOf(ui.queueOpen) }
+            if (ui.nowOpen) queue = ui.queueOpen
+            Box(Modifier.fillMaxSize().nestedScroll(hideKeyboardOnScroll).clickable(remember { MutableInteractionSource() }, null) {}) {
+                AnimatedContent(queue, transitionSpec = {
+                    if (targetState) slideInVertically { it } togetherWith ExitTransition.KeepUntilTransitionsFinished
+                    else (EnterTransition.None togetherWith slideOutVertically { it }).apply { targetContentZIndex = -1f }
+                }, label = "queue") { if (it) QueueScreen(ui, c!!) else NowPlayingScreen(ui, c!!, lyrics) }
+            }
         }
         // Messages float just above the mini player, in its shape.
         SnackbarHost(ui.snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(bottom = if (ui.nowOpen) 8.dp else 128.dp)) { data ->

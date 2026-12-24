@@ -1,9 +1,14 @@
 package dev.buyolitsez.b2player
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +27,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -46,25 +53,25 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Now playing, over the tabs. */
+/** Now playing, over the tabs. [lyrics]: the cover shows them; kept by the caller, so they are still there on coming back from the queue. */
 @UnstableApi
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NowPlayingScreen(ui: Ui, cat: Catalog) {
+fun NowPlayingScreen(ui: Ui, cat: Catalog, lyrics: MutableState<Boolean>) {
+    // Null for a moment after the app comes back; the screen stays as it is meanwhile.
     val c = ui.controller
     val t = ui.currentId?.let { cat.byId[it] }
-    // The controller connects a moment after the app comes back (from the notification, say); close only when nothing plays.
-    if (c == null) return
-    if (t == null) { LaunchedEffect(Unit) { ui.nowOpen = false }; return }
+    // Close only when nothing plays, not while the player is still connecting.
+    if (t == null) { if (c != null) LaunchedEffect(Unit) { ui.nowOpen = false }; return }
     var pos by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     var sleep by remember { mutableStateOf(false) }
-    var lyricsOn by remember { mutableStateOf(false) }
+    var lyricsOn by lyrics
     var buffered by remember { mutableLongStateOf(0L) }
     val dur = (t.duration * 1000).toLong().coerceAtLeast(1)
     // A download or a track cached whole is loaded to the end; the player only buffers some way ahead of it.
     val whole = remember(t.id, ui.version) { ui.library.isDownloaded(t) || ui.library.isCached(t) }
-    VisibleEffect(c, whole) { while (true) { pos = ui.remote.position(c); buffered = if (whole) dur else c.bufferedPosition; delay(500) } }
+    VisibleEffect(c, whole) { while (c != null) { pos = ui.remote.position(c); buffered = if (whole) dur else c.bufferedPosition; delay(500) } }
     val accent = MaterialTheme.colorScheme.primary
     val white = Color.White
     val openMenu = {
@@ -73,9 +80,10 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             MenuItem("Equalizer", Icons.Default.Equalizer, close) { ui.open(Screen.EqualizerView) }
         }
     }
-    // Title, buttons, seek bar; [fill] pushes "Next" to the bottom in portrait.
+    fun seek(to: Long) { pos = to.coerceIn(0, dur); c?.let { ui.remote.seek(it, pos) } }
+    // Title, buttons, seek bar, "Next".
     @Composable
-    fun ColumnScope.details(fill: Boolean) {
+    fun details() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(t.title, Modifier.copyOnHold(ui, t.title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -83,27 +91,26 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.copyOnHold(ui, t.artist) { ui.open(Screen.ArtistView(t.album.artist), Tab.Library) })
             }
             if (ui.currentObsession()?.trackId == t.id)
-                SmallIcon(Icons.Default.AutoAwesome, accent, 20.dp, Modifier.offset(x = 10.dp)) { ui.open(Screen.ObsessionsView, Tab.Playlists) }
+                SmallIcon(Icons.Default.AutoAwesome, accent, 20.dp, Modifier.offset(x = 10.dp), "Obsessions") { ui.open(Screen.ObsessionsView, Tab.Playlists) }
             // Shifted right so the heart lines up with the cover's edge, not the button's.
-            SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, white, 24.dp, Modifier.offset(x = 10.dp)) { ui.toggleLike(t) }
+            SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, white, 24.dp, Modifier.offset(x = 10.dp), if (ui.liked(t)) "Unlike" else "Like") { ui.toggleLike(t) }
         }
         // The line is always there, so the controls don't jump when a timer is set.
         // While cmus plays or was paused from here, a tap plays on here and stops it there.
         val elsewhere = ui.remote.active.takeIf { it != "phone" }?.replaceFirstChar(Char::uppercase)
         val label = ui.remote.note ?: elsewhere?.let { "${if (ui.remote.pausedOn != null) "Paused" else "Playing"} on $it · Play here" } ?: sleepLabel(ui)
-        Text(label ?: "", Modifier.padding(top = 2.dp).then(when {
+        Text(label ?: "", Modifier.then(when {
                 ui.remote.note != null -> Modifier
                 elsewhere != null -> Modifier.clickable { ui.remote.playOn("phone") }
                 label != null -> Modifier.clickable { sleep = true }
                 else -> Modifier
-            }),
+            }).padding(vertical = 5.dp),
             style = MaterialTheme.typography.bodySmall, color = accent)
-        Spacer(Modifier.height(8.dp))
         Slider(
             value = dragging ?: (pos.toFloat() / dur).coerceIn(0f, 1f),
             onValueChange = { dragging = it },
             // Keeps the thumb where it was let go instead of the old position until the next poll.
-            onValueChangeFinished = { dragging?.let { pos = (it * dur).toLong(); ui.remote.seek(c, pos) }; dragging = null },
+            onValueChangeFinished = { dragging?.let { seek((it * dur).toLong()) }; dragging = null },
             modifier = Modifier.height(20.dp),
             // Slider lays the thumb out at least 16dp tall and puts a smaller one at the top, above the line.
             thumb = { Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(12.dp).background(white, CircleShape)) } },
@@ -125,38 +132,40 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             Text(formatTime(at), Modifier.weight(1f), style = time, color = Color(0xFFC9C9C9))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Small steps for long tracks and concerts.
-                SmallIcon(Icons.Default.Replay10, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.remote.position(c) - 10_000).coerceAtLeast(0); ui.remote.seek(c, pos) }
+                SmallIcon(Icons.Default.Replay10, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp), "Back 10 seconds") { c?.let { seek(ui.remote.position(it) - 10_000) } }
                 // Lite streaming for a slow network; lit when on.
                 val lite = ui.prefs.liteStreaming.value
-                Text("LITE", Modifier.padding(horizontal = 8.dp).clip(RoundedCornerShape(10.dp)).background(if (lite) accent.copy(alpha = 0.22f) else white.copy(alpha = 0.08f))
-                    .clickable { ui.toggleLite() }.padding(horizontal = 10.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelSmall, color = if (lite) accent else Color(0xFF9A9A9A))
-                SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp)) { pos = (ui.remote.position(c) + 30_000).coerceAtMost(dur); ui.remote.seek(c, pos) }
+                Box(Modifier.height(36.dp).clip(CircleShape).clickable { ui.toggleLite() }.padding(horizontal = 8.dp), Alignment.Center) {
+                    Text("LITE", Modifier.clip(RoundedCornerShape(10.dp)).background(if (lite) accent.copy(alpha = 0.22f) else white.copy(alpha = 0.08f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                        style = MaterialTheme.typography.labelSmall, color = if (lite) accent else Color(0xFF9A9A9A))
+                }
+                SmallIcon(Icons.Default.Forward30, Color(0xFFC9C9C9), 22.dp, Modifier.size(36.dp), "Forward 30 seconds") { c?.let { seek(ui.remote.position(it) + 30_000) } }
             }
             // Tap switches between the time left and the track length.
             val length = ui.prefs.showLength
             Text(if (length.value) formatTime(t.duration) else "-" + formatTime((t.duration - at).coerceAtLeast(0.0)),
-                Modifier.weight(1f).clickable { length.set(!length.value) }, style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
+                Modifier.weight(1f).clickable { length.set(!length.value) }.padding(vertical = 9.dp), style = time, color = Color(0xFFC9C9C9), textAlign = TextAlign.End)
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SmallIcon(Icons.Default.Shuffle, if (ui.shuffle) accent else Color(0xFFC9C9C9), 24.dp, description = "Shuffle") { ui.toggleShuffle() }
-            SmallIcon(Icons.Default.SkipPrevious, white, 40.dp, description = "Previous") { c.seekToPrevious() }
-            Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { ui.remote.togglePlay(c) }, Alignment.Center) {
+            SmallIcon(Icons.Default.SkipPrevious, white, 40.dp, description = "Previous") { c?.seekToPrevious() }
+            Box(Modifier.size(76.dp).clip(CircleShape).background(white).clickable { c?.let { ui.remote.togglePlay(it) } }, Alignment.Center) {
                 Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, if (ui.remote.soundOn) "Pause" else "Play", Modifier.size(38.dp), tint = Color.Black)
             }
-            SmallIcon(Icons.Default.SkipNext, white, 40.dp, description = "Next track") { c.seekToNextMediaItem() }
+            SmallIcon(Icons.Default.SkipNext, white, 40.dp, description = "Next track") { c?.seekToNextMediaItem() }
             SmallIcon(
                 if (ui.repeat == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                if (ui.repeat != Player.REPEAT_MODE_OFF) accent else Color(0xFFC9C9C9), 24.dp,
+                if (ui.repeat != Player.REPEAT_MODE_OFF) accent else Color(0xFFC9C9C9), 24.dp, description = "Repeat",
             ) {
-                c.repeatMode = when (ui.repeat) {
+                c?.repeatMode = when (ui.repeat) {
                     Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
                     Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                     else -> Player.REPEAT_MODE_OFF
                 }
             }
         }
-        if (fill) Spacer(Modifier.weight(1f)) else Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(24.dp))
         // Where it plays, and one pill that opens the queue and shows what plays next.
         val next = ui.nextId?.let { cat.byId[it] }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -180,11 +189,12 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
             }
         }
     }
-    // The cover; a tap turns it into the lyrics and back.
+    // The cover; a tap turns it into the lyrics and back, a swipe skips.
     @Composable
     fun art(modifier: Modifier) {
         val toggle = { lyricsOn = !lyricsOn }
-        Box(modifier.shadow(24.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).clickable(remember { MutableInteractionSource() }, null, onClick = toggle)) {
+        val drag = remember { Animatable(0f) }
+        Box(modifier.skipOnSwipe(c, drag).slidWith(drag).shadow(24.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).clickable(remember { MutableInteractionSource() }, null, onClick = toggle)) {
             Crossfade(lyricsOn, label = "cover") { on ->
                 if (on) LyricsPanel(ui, t, Modifier.fillMaxSize().background(Gray1), toggle)
                 else Cover(ui, t.album.cover, null, Modifier.fillMaxSize(), RoundedCornerShape(10.dp))
@@ -192,7 +202,19 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         }
     }
     val tint = if (ui.prefs.coverTint.value) ui.colors.background else Color.Transparent
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF050505))) {
+    // Pulled down it follows the finger and closes; a flick up opens the queue.
+    val pull = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val far = with(LocalDensity.current) { 120.dp.toPx() }
+    // Opened again while still sliding away: back to its place.
+    LaunchedEffect(ui.nowOpen) { if (ui.nowOpen) pull.animateTo(0f) }
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { translationY = pull.value }.draggable(
+        rememberDraggableState { d -> scope.launch { pull.snapTo((pull.value + d).coerceAtLeast(0f)) } }, Orientation.Vertical,
+        onDragStopped = { v ->
+            if (pull.value > far || pull.value > 0 && v > 10 * far) ui.nowOpen = false
+            else { if (pull.value == 0f && v < -5 * far) ui.queueOpen = true; pull.animateTo(0f) }
+        },
+    ).background(Color(0xFF050505))) {
         val h = with(LocalDensity.current) { maxHeight.toPx() }
         val landscape = maxWidth > maxHeight
         // Landscape: the cover takes the height under the top row.
@@ -201,26 +223,27 @@ fun NowPlayingScreen(ui: Ui, cat: Catalog) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Close, the album it plays from, search, the track menu.
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallIcon(Icons.Default.KeyboardArrowDown, white, 30.dp) { ui.nowOpen = false }
+                SmallIcon(Icons.Default.KeyboardArrowDown, white, 30.dp, description = "Close") { ui.nowOpen = false }
                 Column(Modifier.weight(1f).copyOnHold(ui, t.album.title) { ui.open(Screen.AlbumView(t.album), Tab.Library) }, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("FROM THE ALBUM", style = MaterialTheme.typography.labelSmall, color = Color(0xFFC9C9C9))
                     Text(t.album.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                SmallIcon(Icons.Default.Search, white, 22.dp) { ui.searchLibrary() }
-                SmallIcon(Icons.Default.MoreVert, white, 22.dp) { openMenu() }
+                SmallIcon(Icons.Default.Search, white, 22.dp, description = "Search library") { ui.searchLibrary() }
+                SmallIcon(Icons.Default.MoreVert, white, 22.dp, description = "Track menu") { openMenu() }
             }
             if (landscape) {
                 // Landscape: cover on the left, everything else scrolls on the right.
                 Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     art(Modifier.size(coverSize))
-                    Column(Modifier.weight(1f).padding(start = 24.dp).verticalScroll(rememberScrollState())) { details(fill = false) }
+                    Column(Modifier.weight(1f).padding(start = 24.dp).verticalScroll(rememberScrollState())) { details() }
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
                     Spacer(Modifier.height(24.dp))
-                    art(Modifier.fillMaxWidth().aspectRatio(1f))
-                    Spacer(Modifier.height(32.dp))
-                    details(fill = true)
+                    // The free space goes under the cover, so the buttons stay put when a title takes two lines,
+                    // and a low window makes the cover smaller.
+                    Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 20.dp), Alignment.TopCenter) { art(Modifier.aspectRatio(1f)) }
+                    details()
                 }
             }
         }
@@ -257,30 +280,50 @@ private fun DevicePicker(ui: Ui, background: Color) {
     }
 }
 
+/**
+ * A swipe to the left skips to the next track, to the right to the previous one: what [slidWith] the same [drag]
+ * follows the finger, leaves on that side and comes back from the other with the new track.
+ */
+@Composable
+private fun Modifier.skipOnSwipe(c: Player?, drag: Animatable<Float, AnimationVector1D>): Modifier {
+    val scope = rememberCoroutineScope()
+    val far = with(LocalDensity.current) { 48.dp.toPx() }
+    val out = with(LocalDensity.current) { SKIP_SLIDE.toPx() }
+    return draggable(rememberDraggableState { d -> scope.launch { drag.snapTo(drag.value + d) } }, Orientation.Horizontal, onDragStopped = {
+        val next = drag.value < 0
+        if (c != null && abs(drag.value) > far && if (next) c.hasNextMediaItem() else c.hasPreviousMediaItem()) {
+            val side = if (next) -out else out
+            drag.animateTo(side, tween(120))
+            if (next) c.seekToNextMediaItem() else c.seekToPreviousMediaItem()
+            drag.snapTo(-side)
+        }
+        drag.animateTo(0f)
+    })
+}
+
+private fun Modifier.slidWith(drag: Animatable<Float, AnimationVector1D>) = graphicsLayer {
+    translationX = drag.value
+    alpha = 1 - (abs(drag.value) / SKIP_SLIDE.toPx()).coerceAtMost(1f)
+}
+
+private val SKIP_SLIDE = 320.dp
+
 /** Rounded mini player above the tabs: a tap opens Now playing, a swipe skips. */
 @UnstableApi
 @Composable
 fun MiniPlayer(ui: Ui, cat: Catalog?) {
     val t = ui.currentId?.let { cat?.byId?.get(it) } ?: return
     val c = ui.controller
-    var drag by remember { mutableFloatStateOf(0f) }
+    val drag = remember { Animatable(0f) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp).height(56.dp)
             .shadow(16.dp, RoundedCornerShape(28.dp)).clip(RoundedCornerShape(28.dp)).background(ui.colors.background)
-            .pointerInput(c) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (drag < -120) c?.seekToNextMediaItem() else if (drag > 120) c?.seekToPreviousMediaItem()
-                        drag = 0f
-                    },
-                    onDragCancel = { drag = 0f },
-                ) { _, dx -> drag += dx }
-            }
+            .skipOnSwipe(c, drag)
             .clickable { ui.nowOpen = true }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(ui, t.album.cover, 40.dp, shape = CircleShape)
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+        Cover(ui, t.album.cover, 40.dp, Modifier.slidWith(drag), CircleShape)
+        Column(Modifier.weight(1f).slidWith(drag).padding(horizontal = 10.dp)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             val remote = ui.remote.active.takeIf { it != "phone" }?.let { "${if (ui.remote.pausedOn != null) "Paused" else "Playing"} on ${it.replaceFirstChar(Char::uppercase)}" }
             if (ui.remote.note != null || remote != null) Text(ui.remote.note ?: remote!!, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -288,7 +331,7 @@ fun MiniPlayer(ui: Ui, cat: Catalog?) {
             else Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
         }
         SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,
-            if (ui.liked(t)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, 22.dp) { ui.toggleLike(t) }
+            if (ui.liked(t)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, 22.dp, description = if (ui.liked(t)) "Unlike" else "Like") { ui.toggleLike(t) }
         Box(Modifier.size(44.dp).clip(CircleShape).clickable { c?.let { ui.remote.togglePlay(it) } }, Alignment.Center) {
             if (c != null) MiniProgress(ui, c, t)
             Icon(if (ui.remote.soundOn) Icons.Default.Pause else Icons.Default.PlayArrow, if (ui.remote.soundOn) "Pause" else "Play", Modifier.size(20.dp))
@@ -331,6 +374,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     }
     val at = ui.currentIndex.coerceAtLeast(0)
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
+    val scope = rememberCoroutineScope()
     var showRecent by remember { mutableStateOf(false) }
     var searchTaps by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(false) }
@@ -353,11 +397,12 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
         Box(Modifier.fillMaxSize().background(fade(if (ui.prefs.coverTint.value) ui.colors.background else Color.Transparent, h, 0.75f)))
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallIcon(Icons.Default.KeyboardArrowDown, Color.White, 30.dp) { ui.queueOpen = false }
+                SmallIcon(Icons.Default.KeyboardArrowDown, Color.White, 30.dp, description = "Close the queue") { ui.queueOpen = false }
                 Spacer(Modifier.weight(1f))
-                SmallIcon(Icons.Default.Search, Color.White, 22.dp) { searchTaps++ }
+                SmallIcon(Icons.Default.History, if (showRecent) MaterialTheme.colorScheme.primary else Color.White, 22.dp, description = "Recently played") { showRecent = !showRecent }
+                SmallIcon(Icons.Default.Search, Color.White, 22.dp, description = "Search in the queue") { searchTaps++ }
                 Box {
-                    SmallIcon(Icons.Default.MoreVert, Color.White, 22.dp) { menu = true }
+                    SmallIcon(Icons.Default.MoreVert, Color.White, 22.dp, description = "Queue menu") { menu = true }
                     DropdownMenu(menu, { menu = false }, containerColor = Gray2) {
                         // Shuffle, as in Now Playing; turning it off puts the queue back in the order it was added in.
                         DropdownMenuItem({ Text(if (ui.shuffle) "Unshuffle" else "Shuffle") },
@@ -375,32 +420,34 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                 LikeFilter.entries.forEach { f -> Pill(f.title, active = f == ui.queueFilter) { ui.setQueueFilter(f) } }
             }
             FilterField(searchTaps, { searchTaps = it }, q) { q = it }
-            LazyColumn(Modifier.weight(1f), state = listState) {
-                if (showRecent) recentItems(ui, cat) { showRecent = false }
-                if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
-                items(rows, key = { keys[it] }) { i ->
-                    val t = tracks[i] ?: return@items
-                    ReorderableItem(reorder, key = keys[i], enabled = drag) {
-                        Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
-                            TrackRow(ui, t, showCover = true, onClick = { ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
-                                dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
-                                dragModifier = if (drag) longPressDrag() else Modifier)
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                    if (showRecent) recentItems(ui, cat) { showRecent = false }
+                    if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
+                    items(rows, key = { keys[it] }) { i ->
+                        val t = tracks[i] ?: return@items
+                        ReorderableItem(reorder, key = keys[i], enabled = drag) {
+                            Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
+                                TrackRow(ui, t, showCover = true, onClick = { ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
+                                    dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
+                                    dragModifier = if (drag) longPressDrag() else Modifier)
+                            }
+                        }
+                    }
+                    if (ids.isNotEmpty() && fq.isEmpty()) item(key = "radio") { QueueContinue(ui) }
+                }
+                // Scrolled away from the playing track: the way back to it.
+                val below by remember(keys, at) { derivedStateOf {
+                    val shown = listState.layoutInfo.visibleItemsInfo.mapNotNull { indexOf[it.key] }
+                    if (shown.isEmpty() || at in shown) null else at > shown.last()
+                } }
+                if (drag) below?.let { down ->
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(8.dp, CircleShape)) {
+                        Pill("Now playing", if (down) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward) {
+                            scope.launch { listState.scrollToItem(at + if (showRecent) ui.recentShown.size.coerceAtLeast(1) else 0) }
                         }
                     }
                 }
-                if (ids.isNotEmpty() && fq.isEmpty()) item(key = "radio") { QueueContinue(ui) }
-            }
-            Row(Modifier.padding(20.dp, 8.dp, 20.dp, 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                @Composable fun button(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean = false, onClick: () -> Unit) = Row(
-                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp))
-                        .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp)).clickable(onClick = onClick),
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(icon, null, Modifier.size(18.dp))
-                    Text(text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
-                }
-                button("Recently played", Icons.Default.History, active = showRecent) { showRecent = !showRecent }
             }
         }
     }
