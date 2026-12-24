@@ -42,6 +42,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -61,6 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Height of the mini player and tabs drawn over the bottom of every list; lists pad their end by it. */
 val LocalListBottom = compositionLocalOf { 0.dp }
@@ -139,11 +142,11 @@ fun DownloadMark(ui: Ui, t: Track) {
 
 /** A rounded chip; [active] fills it light. With [progress], a download ring stands in place of the icon. */
 @Composable
-fun Pill(text: String, icon: ImageVector? = null, active: Boolean = false, progress: Float? = null, onClick: () -> Unit) {
+fun Pill(text: String, icon: ImageVector? = null, active: Boolean = false, progress: Float? = null, enabled: Boolean = true, onClick: () -> Unit) {
     val c = if (active) Color.Black else MaterialTheme.colorScheme.onSurface
     Row(
-        Modifier.height(34.dp).clip(RoundedCornerShape(50)).background(if (active) Color(0xFFF2F2F2) else Gray2)
-            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.height(34.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(50)).background(if (active) Color(0xFFF2F2F2) else Gray2)
+            .clickable(enabled, onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (progress != null) { DownloadRing(progress, 16.dp, c); Spacer(Modifier.width(6.dp)) }
@@ -209,6 +212,28 @@ fun FilterField(taps: Int, setTaps: (Int) -> Unit, value: String, onChange: (Str
     SearchBox(value, { if (taps == 0) setTaps(1); onChange(it) }, "Search", taps, onClose = { setTaps(0) })
 }
 
+/** "1 track", "18,204 tracks". */
+fun plural(n: Int, one: String) = if (n == 1) "1 $one" else "${"%,d".format(Locale.ENGLISH, n)} ${one}s"
+
+/** The length of many tracks together: "48 min", "3 h 20 min". */
+fun formatLong(seconds: Double): String {
+    val min = (seconds / 60).roundToInt()
+    return if (min < 60) "$min min" else "${min / 60} h ${min % 60} min"
+}
+
+/** A line in place of an empty list. */
+@Composable
+fun Note(text: String) = Text(text, Modifier.padding(20.dp), color = Muted)
+
+/** Why a list under the like filter and the search text [q] is empty; [empty] when it is neither of them. */
+@UnstableApi
+fun whyEmpty(ui: Ui, q: String = "", empty: String): String = when {
+    q.isNotBlank() -> "Nothing found for “${q.trim()}”"
+    ui.libraryFilter == LikeFilter.Liked -> "No liked tracks here"
+    ui.libraryFilter == LikeFilter.NotLiked -> "Everything here is liked"
+    else -> empty
+}
+
 /** A small grey label in capitals above a group of rows. */
 @Composable
 fun SectionTitle(s: String) =
@@ -216,8 +241,8 @@ fun SectionTitle(s: String) =
 
 /** Large title at the top of a screen's content. */
 @Composable
-fun ScreenTitle(s: String, subtitle: String? = null) {
-    Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+fun ScreenTitle(s: String, subtitle: String? = null, modifier: Modifier = Modifier.padding(horizontal = 20.dp)) {
+    Row(modifier.padding(bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
         Text(s, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (subtitle != null) Text(subtitle, Modifier.padding(start = 10.dp, bottom = 5.dp), style = MaterialTheme.typography.bodyMedium, color = Muted, maxLines = 1)
     }
@@ -271,7 +296,7 @@ fun TrackRow(
             dragHandle?.invoke()
             if (showCover) Cover(ui, t.album.cover, 44.dp)
             else Text(t.number?.toString() ?: "", Modifier.width(22.dp), style = MaterialTheme.typography.bodyMedium, color = if (active) accent else Faint)
-            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Column(Modifier.weight(1f).padding(start = if (showCover) 16.dp else 12.dp)) {
                 Text(
                     t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge,
                     color = if (active) accent else MaterialTheme.colorScheme.onSurface,
@@ -332,7 +357,7 @@ fun TrackRow(
 @Composable
 fun SelectionBar(ui: Ui, screen: Screen) {
     val sel = ui.selection
-    val n = if (sel.size == 1) "1 track" else "${sel.size} tracks"
+    val n = plural(sel.size, "track")
     fun act(action: () -> Unit) { ui.selection = emptyList(); action() }
     TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
@@ -349,7 +374,6 @@ fun SelectionBar(ui: Ui, screen: Screen) {
                     item("Play", Icons.Default.PlayArrow) { ui.play(sel) }
                     item("Play next", Icons.AutoMirrored.Filled.PlaylistPlay) { ui.playNext(sel) }
                     item("Add to queue", Icons.AutoMirrored.Filled.QueueMusic) { ui.addToEnd(sel) }
-                    item("Add to playlist", Icons.AutoMirrored.Filled.PlaylistAdd) { ui.addToPlaylist = sel }
                     if (screen is Screen.PlaylistView) item("Remove from playlist", Icons.Default.RemoveCircleOutline) {
                         val ids = sel.map { it.id }.toSet()
                         ui.editPlaylist(screen.id) { pl -> pl.copy(trackIds = pl.trackIds.filter { it !in ids }) }
@@ -428,8 +452,7 @@ fun DeleteDialog(ui: Ui) {
     AlertDialog(
         { ui.deleting = null }, containerColor = Gray2, title = { Text("Delete “${req.title}” from the bucket?") },
         text = {
-            val count = if (all.size == 1) "1 track" else "${all.size} tracks"
-            Text("$count, ${formatSize(all.distinctBy { it.path }.sumOf { it.size })}. The bucket keeps deleted files for 30 days.")
+            Text("${plural(all.size, "track")}, ${formatSize(all.distinctBy { it.path }.sumOf { it.size })}. The bucket keeps deleted files for 30 days.")
         },
         confirmButton = { TextButton({ ui.deleting = null; if (req.back) ui.back(); ui.deleteFromBucket(all) }) { Text("Delete") } },
         dismissButton = { TextButton({ ui.deleting = null }) { Text("Cancel") } },
@@ -449,7 +472,7 @@ fun AddToPlaylistDialog(ui: Ui) {
     val single = tracks.singleOrNull()
     AlertDialog(
         onDismissRequest = { ui.addToPlaylist = null }, containerColor = Gray2,
-        title = { Text(if (single != null) "“${single.title}” in playlists" else "Add ${tracks.size} tracks to") },
+        title = { Text(if (single != null) "“${single.title}” in playlists" else "Add ${plural(tracks.size, "track")} to") },
         text = {
             Column {
                 lists.forEach { p ->
@@ -482,8 +505,8 @@ fun AddToPlaylistDialog(ui: Ui) {
 
 @UnstableApi
 @Composable
-/** [showArtist] false shows the year under each album instead, for a screen of one artist. */
-fun AlbumGrid(ui: Ui, albums: List<Album>, header: (@Composable () -> Unit)? = null, showArtist: Boolean = true, label: ((Album) -> String?)? = null) {
+/** [showArtist] false shows the year under each album instead, for a screen of one artist; [empty] shows when there are no albums. */
+fun AlbumGrid(ui: Ui, albums: List<Album>, empty: String, header: (@Composable () -> Unit)? = null, showArtist: Boolean = true, label: ((Album) -> String?)? = null) {
     val cols = ui.prefs.gridColumns.value
     val offset = if (header != null) 1 else 0
     if (ui.prefs.albumGrid.value) Box {
@@ -493,6 +516,7 @@ fun AlbumGrid(ui: Ui, albums: List<Album>, header: (@Composable () -> Unit)? = n
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             if (header != null) item(span = { GridItemSpan(cols) }) { header() }
+            if (albums.isEmpty()) item(span = { GridItemSpan(cols) }) { Text(empty, color = Muted) }
             items(albums, key = { it.id }) { a ->
                 Column(Modifier.clickable { ui.open(Screen.AlbumView(a)) }) {
                     Box(contentAlignment = Alignment.BottomEnd) {
@@ -512,6 +536,7 @@ fun AlbumGrid(ui: Ui, albums: List<Album>, header: (@Composable () -> Unit)? = n
         val state = rememberLazyListState()
         LazyColumn(state = state, contentPadding = listPadding()) {
             if (header != null) item { Box(Modifier.padding(horizontal = 20.dp)) { header() } }
+            if (albums.isEmpty()) item { Note(empty) }
             items(albums, key = { it.id }) { AlbumRow(ui, it, if (showArtist) null else it.year?.toString() ?: "") }
         }
         FastScroller(albums.size, { state.firstVisibleItemIndex }, { state.scrollToItem(it) }, { label?.invoke(albums[it]) }, offset)
@@ -526,7 +551,7 @@ fun AlbumRow(ui: Ui, a: Album, subtitle: String? = null) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(ui, a.cover, 48.dp)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(a.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(
                 subtitle ?: listOfNotNull(a.artist, a.year?.toString()).joinToString(" · "),
@@ -558,13 +583,13 @@ fun RatingPicker(rating: Double?, onRate: (Int) -> Unit) {
 @Composable
 fun ArtistRow(ui: Ui, name: String, albums: List<Album>, subtitle: String? = null, inTab: Tab? = null) {
     Row(
-        Modifier.fillMaxWidth().clickable { ui.open(Screen.ArtistView(name), inTab) }.padding(start = 20.dp, end = 12.dp).height(68.dp),
+        Modifier.fillMaxWidth().clickable { ui.open(Screen.ArtistView(name), inTab) }.padding(start = 20.dp, end = 12.dp).height(64.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(ui, albums.firstOrNull { it.cover != null }?.cover, 52.dp, shape = CircleShape)
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle ?: if (albums.size == 1) "1 album" else "${albums.size} albums", style = MaterialTheme.typography.bodySmall, color = Muted)
+        Cover(ui, albums.firstOrNull { it.cover != null }?.cover, 48.dp, shape = CircleShape)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle ?: plural(albums.size, "album"), style = MaterialTheme.typography.bodySmall, color = Muted)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color(0xFF5C5C5C))
     }
@@ -579,7 +604,7 @@ fun ListRow(icon: ImageVector?, title: String, subtitle: String?, trailing: (@Co
         if (icon != null) Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(Gray2), Alignment.Center) {
             Icon(icon, null, Modifier.size(22.dp), tint = Muted)
         }
-        Column(Modifier.padding(start = if (icon != null) 14.dp else 0.dp).weight(1f)) {
+        Column(Modifier.padding(start = if (icon != null) 16.dp else 0.dp).weight(1f)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

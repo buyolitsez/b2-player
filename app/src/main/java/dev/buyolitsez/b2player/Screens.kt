@@ -71,7 +71,12 @@ fun AlbumsTab(ui: Ui, cat: Catalog) {
     var ratingMenu by remember { mutableStateOf(false) }
     val albums = rememberInBackground(cat, sort, days.value, minRating.value, ui.version) { sortAlbums(ui, cat.albums) }
     fun ratingLabel(r: Int) = when (r) { 0 -> "All"; -1 -> "Unrated"; 10 -> "10"; else -> "$r and up" }
-    AlbumGrid(ui, albums, header = {
+    AlbumGrid(ui, albums, whyEmpty(ui, empty = when (sort) {
+        AlbumSort.Artist -> "No albums yet"
+        AlbumSort.Recent -> "Nothing added in this period"
+        AlbumSort.Liked -> "Nothing liked in this period"
+        AlbumSort.Rating -> "No albums with this rating"
+    }), header = {
         // Sort order, the period of "Recently added" or "Recently liked", grid or list.
         Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             SortButton(sort.title, AlbumSort.entries.map { it.title }) { ui.prefs.albumSort.set(AlbumSort.entries[it].name) }
@@ -229,9 +234,12 @@ fun TracksTab(ui: Ui, cat: Catalog) {
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     SortButton(sort.title, TrackSort.entries.map { it.title }) { ui.prefs.trackSort.set(TrackSort.entries[it].name) }
                     Spacer(Modifier.weight(1f))
-                    Text("${tracks.size} tracks", style = MaterialTheme.typography.bodySmall, color = Muted)
-                    if (sort != TrackSort.Artist) PeriodButton(ui)
+                    Text(plural(tracks.size, "track"), style = MaterialTheme.typography.bodySmall, color = Muted)
+                    if (sort == TrackSort.Recent || sort == TrackSort.Liked) PeriodButton(ui)
                 }
+            }
+            if (tracks.isEmpty()) item {
+                Note(whyEmpty(ui, empty = when (sort) { TrackSort.Recent -> "Nothing added in this period"; TrackSort.Liked -> "Nothing liked in this period"; else -> "No tracks yet" }))
             }
             itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(tracks, i, name = "Tracks") }) }
         }
@@ -255,6 +263,7 @@ fun ArtistsTab(ui: Ui, cat: Catalog) {
     val state = rememberLazyListState()
     Box {
         LazyColumn(state = state, contentPadding = listPadding()) {
+            if (artists.isEmpty()) item { Note(whyEmpty(ui, empty = "No artists yet")) }
             items(artists, key = { it.first }) { (name, albums) -> ArtistRow(ui, name, albums) }
         }
         FastScroller(artists.size, { state.firstVisibleItemIndex }, { state.scrollToItem(it) }, { initial(artists[it].first) })
@@ -273,6 +282,7 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
     val shownTracks = remember(tracks, fq, order.sort, order.reversed, ui.version) { order.apply(ui, tracks).filterBy(fq) { it.searchKey } }
     val header = @Composable {
         Column {
+            ScreenTitle(name, plural(albums.size, "album"), Modifier)
             PlayButtons(ui, "artist:$name", name, if (byTracks.value) shownTracks else tracks, count = true, order = order.takeIf { byTracks.value }, menu = { close ->
                 DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(name, tracks, true) },
                     leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
@@ -288,11 +298,12 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
         if (byTracks.value) {
             LazyColumn(contentPadding = listPadding()) {
                 item { Box(Modifier.padding(horizontal = 20.dp)) { header() } }
+                if (shownTracks.isEmpty()) item { Note(whyEmpty(ui, q, "No tracks here")) }
                 itemsIndexed(shownTracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shownTracks, i, name = name) }) }
             }
         } else {
             val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
-            AlbumGrid(ui, shown, header = header, showArtist = false)
+            AlbumGrid(ui, shown, whyEmpty(ui, q, "No albums here"), header, showArtist = false)
         }
     }
 }
@@ -303,8 +314,9 @@ const val NO_GENRE = "No genre"
 @Composable
 fun GenresTab(ui: Ui, cat: Catalog) {
     LazyColumn(contentPadding = listPadding()) {
+        if (cat.genres.isEmpty()) item { Note(whyEmpty(ui, empty = "No genres yet")) }
         items(cat.genres, key = { it.first }) { (name, albums) ->
-            ListRow(Icons.Default.Category, name.ifEmpty { NO_GENRE }, if (albums.size == 1) "1 album" else "${albums.size} albums") { ui.open(Screen.GenreView(name)) }
+            ListRow(Icons.Default.Category, name.ifEmpty { NO_GENRE }, plural(albums.size, "album")) { ui.open(Screen.GenreView(name)) }
         }
     }
 }
@@ -319,7 +331,12 @@ fun GenreScreen(ui: Ui, cat: Catalog, name: String) {
     val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
     Column {
         FilterField(ui, q) { q = it }
-        AlbumGrid(ui, shown, header = { PlayButtons(ui, "genre:$name", name.ifEmpty { NO_GENRE }, tracks, count = true) })
+        AlbumGrid(ui, shown, whyEmpty(ui, q, "No albums here"), header = {
+            Column {
+                ScreenTitle(name.ifEmpty { NO_GENRE }, plural(albums.size, "album"), Modifier)
+                PlayButtons(ui, "genre:$name", name.ifEmpty { NO_GENRE }, tracks, count = true)
+            }
+        })
     }
 }
 
@@ -336,9 +353,13 @@ fun FolderScreen(ui: Ui, cat: Catalog, path: String) {
     Column {
         FilterField(ui, q) { q = it }
         LazyColumn(contentPadding = listPadding()) {
-            if (path.isNotEmpty()) item { Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, "folder:$path", f.name, all, count = true, order = order) } }
+            if (path.isNotEmpty()) item {
+                ScreenTitle(f.name)
+                Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, "folder:$path", f.name, all, count = true, order = order) }
+            }
+            if (subs.isEmpty() && tracks.isEmpty()) item { Note(whyEmpty(ui, q, "No tracks here")) }
             items(subs, key = { "f" + it.path }) { s ->
-                ListRow(Icons.Default.Folder, s.name, "${s.allTracks.size} tracks") { ui.open(Screen.FolderView(s.path)) }
+                ListRow(Icons.Default.Folder, s.name, plural(s.allTracks.size, "track")) { ui.open(Screen.FolderView(s.path)) }
             }
             itemsIndexed(tracks, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = false, onClick = { ui.play(tracks, i, name = f.name) }) }
         }
@@ -368,18 +389,21 @@ fun SearchTab(ui: Ui, cat: Catalog) {
     Column {
         SearchBox(ui.query, { ui.query = it }, "Artist, album, track or genre", focus = ui.searchTaps)
         LazyColumn(contentPadding = listPadding()) {
-            if (q.length == 1) item { Text("Type at least 2 letters", Modifier.padding(20.dp), color = Muted) }
-            else if (q.length >= 2 && genres.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && tracks.isEmpty()) item { Text("Nothing found for “$q”", Modifier.padding(20.dp), color = Muted) }
+            if (q.length == 1) item { Note("Type at least 2 letters") }
+            else if (q.length >= 2 && genres.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() && tracks.isEmpty()) item {
+                Note("Nothing found for “$q”" + when (ui.libraryFilter) { LikeFilter.All -> ""; LikeFilter.Liked -> " among liked tracks"; LikeFilter.NotLiked -> " among tracks that aren't liked" })
+                if (ui.libraryFilter != LikeFilter.All) ListRow(Icons.Default.Search, "Search all tracks", null) { ui.setLibraryFilter(LikeFilter.All) }
+            }
             if (artists.isNotEmpty()) item { SectionTitle("Artists") }
             items(artists.take(10), key = { "r" + it.first }) { (name, albums) -> ArtistRow(ui, name, albums, inTab = Tab.Library) }
             item { more(artists.size - 10, "artists") }
             if (genres.isNotEmpty()) item { SectionTitle("Genres") }
             items(genres.take(5), key = { "g" + it.first }) { (name, albums) ->
-                ListRow(Icons.Default.Category, name, if (albums.size == 1) "1 album" else "${albums.size} albums") { ui.open(Screen.GenreView(name), Tab.Library) }
+                ListRow(Icons.Default.Category, name, plural(albums.size, "album")) { ui.open(Screen.GenreView(name), Tab.Library) }
             }
             if (playlists.isNotEmpty()) item { SectionTitle("Playlists") }
             items(playlists, key = { "p" + it.id }) { p ->
-                ListRow(Icons.AutoMirrored.Filled.QueueMusic, p.name, "${p.trackIds.size} tracks") { ui.open(Screen.PlaylistView(p.id), Tab.Playlists) }
+                ListRow(Icons.AutoMirrored.Filled.QueueMusic, p.name, plural(p.trackIds.size, "track")) { ui.open(Screen.PlaylistView(p.id), Tab.Playlists) }
             }
             if (albums.isNotEmpty()) item { SectionTitle("Albums") }
             items(albums.take(30), key = { "a" + it.id }) { AlbumRow(ui, it) }
@@ -403,6 +427,25 @@ fun SearchTab(ui: Ui, cat: Catalog) {
     }
 }
 
+/** Asks before downloading [tracks], or with [remove] before removing their downloads, with their number and size. */
+@UnstableApi
+@Composable
+fun DownloadDialog(ui: Ui, key: String, title: String, tracks: List<Track>, remove: Boolean, dismiss: () -> Unit) {
+    val what = remember(tracks) {
+        val todo = tracks.filter { remove || !ui.library.isDownloaded(it) }
+        "${plural(todo.size, "track")}, ${formatSize(todo.distinctBy { it.path }.sumOf { it.size })}"
+    }
+    AlertDialog(
+        dismiss, containerColor = Gray2,
+        title = { Text(if (remove) "Remove the download of “$title”?" else "Download “$title”?") },
+        text = { Text(if (remove) "$what. The tracks stay in your library." else what) },
+        confirmButton = {
+            TextButton({ dismiss(); if (remove) ui.deleteDownloads(tracks) else ui.download(key, title, tracks) }) { Text(if (remove) "Remove" else "Download") }
+        },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+    )
+}
+
 /**
  * Download, add to playlist and a menu on the left, shuffle and a large play button on the right.
  * [count] shows the number of tracks; [menu] adds rows to the menu after "Play next" and "Add to queue".
@@ -423,46 +466,32 @@ fun PlayButtons(
     val sorts = remember(tracks, ui.version, order == null) { if (order == null) emptyList() else sortsFor(ui, tracks) }
     // A whole album or playlist is a lot of data: downloading and removing it are confirmed with its size.
     var confirm by remember { mutableStateOf(false) }
-    if (confirm) {
-        val (n, size) = remember(tracks) {
-            val todo = tracks.filter { allDownloaded || !ui.library.isDownloaded(it) }
-            todo.size to todo.distinctBy { it.path }.sumOf { it.size }
-        }
-        val what = "${if (n == 1) "1 track" else "$n tracks"}, ${formatSize(size)}"
-        AlertDialog(
-            { confirm = false }, containerColor = Gray2,
-            title = { Text(if (allDownloaded) "Remove the download of “$title”?" else "Download “$title”?") },
-            text = { Text(if (allDownloaded) "$what. The tracks stay in your library." else what) },
-            confirmButton = {
-                TextButton({ confirm = false; if (allDownloaded) ui.deleteDownloads(tracks) else ui.download(key, title, tracks) }) {
-                    Text(if (allDownloaded) "Remove" else "Download")
-                }
-            },
-            dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
-        )
-    }
+    if (confirm) DownloadDialog(ui, key, title, tracks, remove = allDownloaded) { confirm = false }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (dl != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable { ui.open(Screen.Downloads) }, Alignment.Center) { DownloadRing(dl, 24.dp, MaterialTheme.colorScheme.primary) }
-        else if (allDownloaded) SmallIcon(Icons.Default.DownloadDone, MaterialTheme.colorScheme.primary, 24.dp) { confirm = true }
-        else SmallIcon(Icons.Default.Download, Color(0xFFC9C9C9), 24.dp) { confirm = true }
-        SmallIcon(Icons.AutoMirrored.Filled.PlaylistAdd, Color(0xFFC9C9C9), 24.dp) { ui.addToPlaylist = tracks }
-        Box {
-            SmallIcon(Icons.Default.MoreHoriz, Color(0xFFC9C9C9), 24.dp) { open = true }
-            DropdownMenu(open, close, containerColor = Gray2) {
-                if (sorting && order != null) sorts.forEach { s ->
-                    DropdownMenuItem({ Text(s.title) }, { close(); order.pick(s) }, trailingIcon = {
-                        if (s == order.sort) Icon(if (order.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, Modifier.size(18.dp))
-                    })
-                } else {
-                    DropdownMenuItem({ Text("Play next") }, { close(); ui.playNext(tracks) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) })
-                    DropdownMenuItem({ Text("Add to queue") }, { close(); ui.addToEnd(tracks) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) })
-                    if (order != null && sorts.size > 1) DropdownMenuItem({ Text("Sort: ${order.sort.title}") }, { sorting = true },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) })
-                    menu?.invoke(this, close)
+        // The icons are smaller than their touch areas; the offset puts the first one on the edge of the text above.
+        Row(Modifier.offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
+            if (dl != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable { ui.open(Screen.Downloads) }, Alignment.Center) { DownloadRing(dl, 24.dp, MaterialTheme.colorScheme.primary) }
+            else if (allDownloaded) SmallIcon(Icons.Default.DownloadDone, MaterialTheme.colorScheme.primary, 24.dp) { confirm = true }
+            else SmallIcon(Icons.Default.Download, Color(0xFFC9C9C9), 24.dp) { confirm = true }
+            SmallIcon(Icons.AutoMirrored.Filled.PlaylistAdd, Color(0xFFC9C9C9), 24.dp) { ui.addToPlaylist = tracks }
+            Box {
+                SmallIcon(Icons.Default.MoreHoriz, Color(0xFFC9C9C9), 24.dp) { open = true }
+                DropdownMenu(open, close, containerColor = Gray2) {
+                    if (sorting && order != null) sorts.forEach { s ->
+                        DropdownMenuItem({ Text(s.title) }, { close(); order.pick(s) }, trailingIcon = {
+                            if (s == order.sort) Icon(if (order.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, Modifier.size(18.dp))
+                        })
+                    } else {
+                        DropdownMenuItem({ Text("Play next") }, { close(); ui.playNext(tracks) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) })
+                        DropdownMenuItem({ Text("Add to queue") }, { close(); ui.addToEnd(tracks) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) })
+                        if (order != null && sorts.size > 1) DropdownMenuItem({ Text("Sort: ${order.sort.title}") }, { sorting = true },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, null) })
+                        menu?.invoke(this, close)
+                    }
                 }
             }
+            if (count) Text(plural(tracks.size, "track"), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         }
-        if (count) Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
         Spacer(Modifier.weight(1f))
         SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 26.dp, description = "Shuffle") { ui.play(tracks, shuffled = true, name = title, source = source) }
         Box(
@@ -490,12 +519,12 @@ fun AlbumScreen(ui: Ui, a: Album) {
                         modifier = Modifier.copyOnHold(ui, a.artist) { ui.open(Screen.ArtistView(a.artist), Tab.Library) }.padding(vertical = 4.dp),
                     )
                     Text(
-                        listOfNotNull(a.year?.toString(), "${a.tracks.size} tracks", formatTime(a.duration)).joinToString(" · "),
+                        listOfNotNull(a.year?.toString(), plural(a.tracks.size, "track"), formatLong(a.duration)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Muted,
                     )
                     RatingPicker(ui.rating(a)) { ui.setRating(a, it) }
                 }
-                Box(Modifier.padding(horizontal = 12.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, source = "album:${a.id}", menu = { close ->
+                Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, source = "album:${a.id}", menu = { close ->
                     DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(a.title, a.tracks, true) },
                         leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
                 }) }
@@ -513,7 +542,7 @@ fun AlbumScreen(ui: Ui, a: Album) {
 fun ObsessionRow(ui: Ui, cat: Catalog, modifier: Modifier = Modifier) {
     val t = ui.currentObsession()?.let { cat.byId[it.trackId] }
     Row(
-        modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF161616))
+        modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).background(Gray1)
             .clickable { ui.open(Screen.ObsessionsView, Tab.Playlists) }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -561,12 +590,12 @@ fun PlaylistsTab(ui: Ui, cat: Catalog) {
                     }
                     Column(Modifier.padding(start = 14.dp)) {
                         Text("Liked", style = MaterialTheme.typography.titleLarge)
-                        Text("$likedCount tracks", style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
+                        Text(plural(likedCount, "track"), style = MaterialTheme.typography.bodySmall, color = Color(0xFFC9C9C9))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     @Composable fun tile(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) = Row(
-                        Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF161616)).clickable(onClick = onClick).padding(horizontal = 12.dp),
+                        Modifier.weight(1f).height(64.dp).clip(RoundedCornerShape(12.dp)).background(Gray1).clickable(onClick = onClick).padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(icon, null, Modifier.size(22.dp), tint = Color(0xFFC9C9C9))
@@ -579,7 +608,8 @@ fun PlaylistsTab(ui: Ui, cat: Catalog) {
                 }
             }
             ObsessionRow(ui, cat, Modifier.padding(horizontal = 20.dp))
-            if (lists.isNotEmpty()) Text("Your playlists", Modifier.padding(20.dp, 18.dp, 20.dp, 6.dp), style = MaterialTheme.typography.titleLarge)
+            Text("Your playlists", Modifier.padding(20.dp, 18.dp, 20.dp, 6.dp), style = MaterialTheme.typography.titleLarge)
+            if (lists.isEmpty()) ListRow(Icons.Default.Add, "New playlist", null) { ui.newPlaylist = true }
         }
         items(lists, key = { it.id }) { p ->
             val (covers, time) = details[p.id] ?: (emptyList<String?>() to 0.0)
@@ -590,7 +620,7 @@ fun PlaylistsTab(ui: Ui, cat: Catalog) {
                 PlaylistArt(ui, covers)
                 Column(Modifier.padding(start = 14.dp)) {
                     Text(p.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${p.trackIds.size} tracks · ${formatTime(time)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    Text("${plural(p.trackIds.size, "track")} · ${formatLong(time)}", style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
         }
@@ -644,8 +674,8 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
             // One header item: the reorder callback counts track rows from index 1.
             item(key = "header") {
                 Column {
-                    ScreenTitle(p.name, "${counted.size} tracks · ${formatTime(counted.sumOf { it.duration })}")
-                    Box(Modifier.padding(horizontal = 12.dp)) {
+                    ScreenTitle(p.name, "${plural(counted.size, "track")} · ${formatLong(counted.sumOf { it.duration })}")
+                    Box(Modifier.padding(horizontal = 20.dp)) {
                         PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, source = "playlist:$id", menu = { close ->
                             DropdownMenuItem({ Text("Rename") }, { close(); renaming = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                             DropdownMenuItem({ Text("Delete") }, { close(); confirmDelete = true }, leadingIcon = { Icon(Icons.Default.Delete, null) })
@@ -653,6 +683,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                     }
                 }
             }
+            if (shown.isEmpty()) item { Note(if (tracks.isEmpty()) "No tracks yet. “Add to playlist” is in the menu of every track" else whyEmpty(ui, q, "")) }
             itemsIndexed(shown, key = { _, i -> keys[i] }) { pos, i ->
                 val t = tracks[i]
                 ReorderableItem(reorder, key = keys[i], enabled = drag) {
@@ -709,11 +740,12 @@ fun LikedScreen(ui: Ui, cat: Catalog) {
         FilterField(ui, q) { q = it }
         LazyColumn(contentPadding = listPadding()) {
             item {
-                ScreenTitle("Liked", "${liked.size} tracks")
-                Box(Modifier.padding(horizontal = 12.dp)) {
+                ScreenTitle("Liked", plural(liked.size, "track"))
+                Box(Modifier.padding(horizontal = 20.dp)) {
                     PlayButtons(ui, "liked", "Liked", liked, order = order, source = "liked")
                 }
             }
+            if (liked.isEmpty()) item { Note(if (q.isBlank()) "No liked tracks yet" else "Nothing found for “${q.trim()}”") }
             itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked", source = "liked") }) }
         }
     }
@@ -724,8 +756,8 @@ private enum class Period(val label: String, val days: Int?) { Week("7 days", 7)
 @UnstableApi
 @Composable
 fun HistoryScreen(ui: Ui, cat: Catalog) {
-    var period by remember { mutableStateOf(Period.Month) }
-    var device by remember { mutableStateOf<String?>(null) }
+    var period by rememberSaveable { mutableStateOf(Period.Month) }
+    var device by rememberSaveable { mutableStateOf<String?>(null) }
     val allPlays = remember(ui.version) { ui.app.history.all() }
     // Plays from before cmus wrote history have no device; they are all from the phone.
     val devices = remember(allPlays) { allPlays.map { it.device.ifEmpty { History.DEVICE } }.distinct().sorted() }
@@ -772,11 +804,11 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
                 Pill("All devices", active = device == null) { device = null }
                 devices.forEach { d -> Pill(d.replaceFirstChar { it.uppercase() }, active = d == device) { device = d } }
             }
-            Text(
-                "${plays(inPeriod.size)} · ${formatTime(inPeriod.sumOf { cat.byId[it.trackId]?.duration ?: 0.0 })} listened",
-                Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium,
+            if (inPeriod.isNotEmpty()) Text(
+                "${plays(inPeriod.size)} · ${formatLong(inPeriod.sumOf { cat.byId[it.trackId]?.duration ?: 0.0 })} listened",
+                Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium,
             )
-            if (plays.isEmpty()) Text("Nothing yet. A play counts after half the track or 4 minutes.", Modifier.padding(20.dp), color = Muted)
+            else Note(if (plays.isEmpty()) "Nothing yet. A play counts after half the track or 4 minutes" else "Nothing played in this period")
         }
         if (ui.currentObsession() != null) item { ObsessionRow(ui, cat, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
         if (topTracks.isNotEmpty()) item { SectionTitle("Top tracks") }
@@ -787,7 +819,7 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
         items(unrated, key = { "u" + it.id }) { a ->
             Column {
                 AlbumRow(ui, a)
-                Box(Modifier.padding(start = 82.dp, end = 20.dp, bottom = 8.dp)) { RatingPicker(null) { ui.setRating(a, it) } }
+                Box(Modifier.padding(start = 80.dp, end = 20.dp, bottom = 8.dp)) { RatingPicker(null) { ui.setRating(a, it) } }
             }
         }
         if (topAlbums.isNotEmpty()) item { SectionTitle("Top albums") }
@@ -818,7 +850,7 @@ private fun dayLabel(day: LocalDate): String {
     }
 }
 
-fun plays(n: Int) = if (n == 1) "1 play" else "$n plays"
+fun plays(n: Int) = plural(n, "play")
 
 @Composable
 fun Placeholder(text: String) = Box(Modifier.fillMaxSize(), Alignment.Center) { Text(text, color = Muted) }
