@@ -233,6 +233,7 @@ class Remote(private val ui: Ui) {
         if (ids == ui.queueIds) {
             ui.takeSession(q)
             takenIds = ids
+            shownTaken = true
             // While it plays the position moves on by itself here, so only a new track needs a seek.
             if (c.currentMediaItemIndex != index || live == null && abs(c.currentPosition - pos) > 1000) c.seekTo(index, pos)
             if (play) c.play()
