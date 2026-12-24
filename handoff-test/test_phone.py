@@ -1,6 +1,6 @@
 """Playback between the phone and the computers."""
 from conftest import DAY, NOW, from_device, plays, stops, until, written
-from library import FIRST, LIKED, LONG, SECOND
+from library import FIRST, LIKED, LONG, SECOND, title
 
 
 def shows(phone, text):
@@ -63,6 +63,8 @@ def test_play_on_the_computer_what_the_phone_paused(bucket, mac, phone):
     written(bucket, "mac")
     mac.pause()
     written(bucket, "mac", playing=False)
+    # while the phone still shows the computer playing, an album plays there
+    until("the phone shows the pause", lambda: phone.ui(textContains=title(SECOND[0])).exists and not phone.ui(description="Pause").exists)
     phone.play_album("First")
     plays(phone, FIRST[0])
     phone.tap("Pause")

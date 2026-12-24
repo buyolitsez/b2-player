@@ -77,7 +77,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
-          script: cd handoff-test && python3 -m pytest . --cmus=../cmus --apk=../app.apk -v -s --durations=0
+          script: cd handoff-test && python3 -m pytest . --cmus=../cmus --apk=../app.apk -v --durations=0
 
       - name: Keep what the phone showed
         if: failure()
