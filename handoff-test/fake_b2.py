@@ -16,12 +16,16 @@ class Bucket:
         self.versions = {}
         self.lock = threading.Lock()
         self.last_id = 0
+        self.meanwhile = {}  # name -> what another device does just before the next upload of that file lands
 
     def put(self, name, data):
         with self.lock:
             self.last_id += 1
-            v = {"id": f"id{self.last_id}", "time": int(time.time() * 1000), "data": data}
-            self.versions.setdefault(name, []).append(v)
+            versions = self.versions.setdefault(name, [])
+            # rclone tells the versions of a file apart by their times
+            at = max(int(time.time() * 1000), versions[-1]["time"] + 1 if versions else 0)
+            v = {"id": f"id{self.last_id}", "time": at, "data": data}
+            versions.append(v)
             return v
 
     def current(self, name):
@@ -119,6 +123,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers["X-Bz-Content-Sha1"] == "hex_digits_at_end":
                 body = body[:-40]
             name = urllib.parse.unquote(self.headers["X-Bz-File-Name"])
+            self.bucket.meanwhile.pop(name, lambda: None)()
             return self.answer(200, describe(name, self.bucket.put(name, body)))
         q = json.loads(body)
         if call == "b2_list_buckets":

@@ -86,8 +86,11 @@ def diary_rows():
                 r = RATING.search(m.group(2)) if m else None
                 if not r:
                     continue
-                core = DATE.split(RATING.sub("", m.group(2)))[0].strip(" ,.")
-                if " - " not in core:
+                text = RATING.sub("", m.group(2))
+                # up to the first date, or to the last one when that is in the title
+                ends = [d.start() for d in DATE.finditer(text)] or [len(text)]
+                core = next((c for c in (text[:ends[0]].strip(" ,."), text[:ends[-1]].strip(" ,.")) if " - " in c), None)
+                if not core:
                     continue
                 title, artist = core.rsplit(" - ", 1)
                 rows.append((artist.strip(" ,."), title.strip(), float(r.group(1).replace(",", ".")), line.strip()))
@@ -156,7 +159,7 @@ state = json.loads(raw)["albums"] if raw else {}
 pending = {aid: e for aid, e in state.items() if e.get("pending")}
 
 # pending ratings -> new diary lines in the file of their year
-appends = {}
+appends, diary_lines = {}, {}
 for aid, e in sorted(pending.items(), key=lambda kv: kv[1]["time"]):
     al = albums.get(aid)
     if not al:
@@ -164,8 +167,8 @@ for aid, e in sorted(pending.items(), key=lambda kv: kv[1]["time"]):
         continue
     day = datetime.datetime.fromtimestamp(e["time"] / 1000)
     year = f" ({al['year']})" if al.get("year") else ""
-    appends.setdefault(day.year, []).append(
-        f"{al['title']}{year} - {al['artist']}, {day:%d.%m.%Y}, {number(e['rating'])}/10")
+    diary_lines[aid] = f"{al['title']}{year} - {al['artist']}, {day:%d.%m.%Y}, {number(e['rating'])}/10"
+    appends.setdefault(day.year, []).append(diary_lines[aid])
 
 for year, lines in appends.items():
     path = os.path.join(diary, f"послушал {year}.md")
@@ -178,6 +181,18 @@ for year, lines in appends.items():
             f.write(text.rstrip("\n") + "\n" + "\n".join(new) + "\n")
 
 ratings, unmatched = read_diary()
+# A line written here that is not read back as its album (" - " in the artist) gets an alias,
+# or the rating would be gone from the state.
+unread = {line: aid for aid, line in diary_lines.items() if aid not in ratings}
+if a.apply and unread:
+    os.makedirs(os.path.dirname(os.path.expanduser(a.aliases)), exist_ok=True)
+    with open(os.path.expanduser(a.aliases), "a", encoding="utf-8") as f:
+        for artist, title, _, line in diary_rows():
+            aid = unread.get(line.split(". ", 1)[1])
+            if aid:
+                f.write(f"{artist}\t{title}\t{aid}\n")
+                aliases.setdefault((norm(artist), norm(title)), []).append(aid)
+    ratings, unmatched = read_diary()
 if not a.apply:  # the dry run reads the lines it would have appended
     for aid, e in pending.items():
         if aid in albums:
@@ -200,10 +215,19 @@ for aid in sorted(changed, key=lambda i: (albums.get(i, {}).get("artist", ""), a
 if not changed or not a.apply:
     sys.exit()
 
-# A rating set on the phone while this ran stays pending and is written next time.
-raw = rclone_cat(STATE)
-for aid, e in (json.loads(raw)["albums"] if raw else {}).items():
-    if e.get("pending") and e != pending.get(aid):
-        out[aid] = e
-data = json.dumps({"version": 1, "albums": out}, indent=1, ensure_ascii=False)
-subprocess.run(["rclone", "rcat", STATE], input=data.encode(), check=True)
+# A rating set on the phone while this ran stays pending and is written next time. One that landed between the read and the
+# write here is in the version the write replaced: then it is written again with that rating.
+raw = read = rclone_cat(STATE)
+while True:
+    for aid, e in (json.loads(raw)["albums"] if raw else {}).items():
+        if e.get("pending") and e != pending.get(aid):
+            out[aid] = e
+    data = json.dumps({"version": 1, "albums": out}, indent=1, ensure_ascii=False).encode()
+    subprocess.run(["rclone", "rcat", STATE], input=data, check=True)
+    versions = subprocess.run(["rclone", "lsf", "--b2-versions", "--files-only", "--include", "ratings-v*.json", f"{a.remote}/state"],
+                              capture_output=True, text=True, check=True).stdout.split()
+    raw = versions and subprocess.run(["rclone", "cat", "--b2-versions", f"{a.remote}/state/{max(versions)}"],
+                                      capture_output=True, check=True).stdout
+    if not raw or raw == read:
+        break
+    read = data

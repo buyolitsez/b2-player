@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -31,14 +32,30 @@ class Handoffs(private val app: App) {
     /** Set before a play: the computer this play takes over from, which stops once it sees it. */
     @Volatile var from: String? = null
 
+    /** What the last write of a play here said, and when; null when it failed or something else was written last. */
+    private class Played(val queue: List<String>, val positionMs: Long, val time: Long, val to: String?)
+    @Volatile private var played: Played? = null
+
+    /**
+     * Whether the file is behind what plays here: after a seek or an edit of the queue, which don't write by themselves, a wait
+     * for the network, or a write that failed. Not while a computer was just asked to play on.
+     */
+    fun behind(queue: List<String>, positionMs: Long): Boolean {
+        val p = played ?: return true
+        val since = System.currentTimeMillis() - p.time
+        if (p.to != null && since < 30_000) return false
+        return queue != p.queue || abs(p.positionMs + since - positionMs) > 5000
+    }
+
     /** Set before a pause for a computer that plays on now: that pause is not written over its play. */
     @Volatile var quiet = false
 
     /**
-     * On play, pause and track change, and [to] a computer that is to play on from here while the phone still plays.
-     * Only the newest version of the file is kept in the bucket. A play here has a computer that plays stop, also
-     * a play from the notification or the headset; but when the next track just began by itself ([onTaken] set) and
-     * a computer took over since the last write, nothing is written and [onTaken] runs, off the main thread.
+     * On play, pause and track change, a seek or an edit of the queue while playing, and [to] a computer that is to play
+     * on from here while the phone still plays. Only the newest version of the file is kept in the bucket. A play here has
+     * a computer that plays stop, also a play from the notification or the headset; but when nobody pressed play ([onTaken]
+     * set), as when the next track just began by itself, and a computer took over since the last write, nothing is written
+     * and [onTaken] runs, off the main thread.
      */
     fun write(b2: B2, past: List<String>, queue: List<String>, positionMs: Long, playing: Boolean, to: String? = null, action: String? = null,
               onTaken: (() -> Unit)? = null) {
@@ -49,6 +66,8 @@ class Handoffs(private val app: App) {
         val pause = !playing && to == null
         val written = prefs.getLong("written", 0)
         if (!pause) prefs.edit().putLong("written", now).apply()
+        val said = if (playing) Played(queue, positionMs, now, to) else null
+        played = said
         val from = from.takeIf { playing }
         if (playing) this.from = null
         if (to != null || from != null) {
@@ -89,7 +108,10 @@ class Handoffs(private val app: App) {
                 val old = prefs.getString("file", null)
                 prefs.edit().putString("file", id).apply()
                 if (old != null && old != id) runCatching { b2.deleteVersion(KEY, old) }
-            }.onFailure { AppLog.w("handoff", "Now playing upload failed", it) }
+            }.onFailure {
+                if (played === said && it !is B2.ReadOnlyKey) played = null
+                AppLog.w("handoff", "Now playing upload failed", it)
+            }
         }
     }
 
@@ -133,13 +155,33 @@ class Remote(private val ui: Ui) {
     /** Part of [Ui.sync], on every change in the player here. */
     fun onSync(p: Player) {
         if (ui.playing) pausedOn = null
+        if (ui.queueIds == takenIds) shownTaken = true
         // Played here some other way than [resume] (the notification, say), or moved off the other device's track.
         if (ui.playing && ui.queueIds == takenIds) at()?.let { (i, pos) -> p.seekTo(i, pos) }
         // A skip here while a computer plays: it plays that track there.
         val r = handoff
         if (!ui.playing && r != null && ui.queueIds == takenIds && ui.currentIndex != shownIndex) send(r.device, p, p.currentPosition)
         if (ui.playing || ui.queueIds == takenIds && ui.currentIndex != shownIndex) handoff = null
+        handoff?.let { if (shownTaken && ui.queueIds != takenIds && ui.currentId == takenIds?.getOrNull(shownIndex)) sendQueue(it) }
     }
+
+    /** The queue was edited here while a computer plays it: what comes after its track changes there too. */
+    private fun sendQueue(h: Handoff) {
+        val (_, pos) = at(h) ?: return
+        val ids = ui.queueIds
+        takenIds = ids
+        shownIndex = ui.currentIndex
+        handoff = h.copy(past = ids.take(shownIndex), queue = ids.drop(shownIndex), positionMs = pos, time = System.currentTimeMillis())
+        editing?.cancel()
+        // several edits in a row, as a track is dragged, go as one
+        editing = ui.scope.launch {
+            delay(1000)
+            val c = ui.controller ?: return@launch
+            AppLog.d("ui", "Queue of ${ids.size} tracks to ${h.device}")
+            app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), position(c), false, to = h.device, action = "queue")
+        }
+    }
+    private var editing: Job? = null
 
     /**
      * Takes over what the other device played, paused, so Play goes on from there: its queue with the tracks
@@ -147,7 +189,8 @@ class Remote(private val ui: Ui) {
      */
     fun takeOver(h: Handoff) {
         // Read again on each look while it plays: once taken, [follow] keeps up with it here.
-        if (h == seen) return
+        // An edit of the queue here is on its way there: what it wrote before that would undo it.
+        if (h == seen || editing?.isActive == true) return
         // Right after the app opens the player or the catalog may not be there yet: the next look tries again.
         val c = ui.controller ?: return
         val byId = app.catalog.value?.byId ?: return
@@ -196,6 +239,7 @@ class Remote(private val ui: Ui) {
             return
         }
         takenIds = ids
+        shownTaken = false
         ui.playTaken(q, play)
     }
 
@@ -252,6 +296,7 @@ class Remote(private val ui: Ui) {
      */
     private fun send(device: String, c: Player, positionMs: Long, action: String? = null) {
         AppLog.d("ui", "${action ?: "Play"} on $device")
+        editing?.cancel()
         handoff = null
         app.handoffs.write(app.b2, c.playedIds(), c.upcomingIds(), positionMs, false, to = device, action = action)
         if (action == "pause") { pausedOn = device; sending = null; note = null; return }
@@ -355,6 +400,8 @@ class Remote(private val ui: Ui) {
 
     /** The queue of the last take-over, to tell a play here of that queue from one of another queue. */
     private var takenIds: List<String>? = null
+    /** That queue is the one here by now: loading it takes a moment, and another queue after that is an edit of it. */
+    private var shownTaken = false
 }
 
 /** The current track and the ones after it, for the other device to continue. */

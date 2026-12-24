@@ -15,12 +15,13 @@ GitHub runs them on every pull request of this repository and of the cmus fork (
 | `phone.py` | the app in the emulator: its settings, taps, and what its media session plays |
 | `conftest.py` | sets everything up anew for each test; checks in each that two devices don't play together |
 | `test_computers.py`, `test_phone.py` | the scenarios |
+| `test_state.py` | two devices that write the same file of `state/` at once |
 
 Without an emulator, on Linux with `pulseaudio rclone ffmpeg tmux` (about half a minute):
 
 ```bash
 (cd ../../cmus && ./configure prefix=$PWD/installed && make && make install)
-python3 -m pytest test_computers.py --cmus=../../cmus
+python3 -m pytest test_computers.py test_state.py --cmus=../../cmus
 ```
 
 With the phone, add `test_phone.py --apk=<app-release.apk>` with one emulator on adb. It must be a `google_apis`

@@ -150,6 +150,9 @@ class PlaybackService : MediaSessionService() {
                 if (player.playWhenReady && item != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), 0, true,
                     onTaken = if (finished) ({ app.scope.launch(Dispatchers.Main) { pauseTaken(player) } }) else null)
             }
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) shareSoon(player)
+            }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (player.currentMediaItem != null) app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), player.currentPosition, playWhenReady)
             }
@@ -198,6 +201,7 @@ class PlaybackService : MediaSessionService() {
                     main.post { session?.let { PlatformQueue.set(it, player, 50) } }
                 }
                 if (events.contains(Player.EVENT_TIMELINE_CHANGED) && p.isPlaying) prefetch(player)
+                if (events.contains(Player.EVENT_TIMELINE_CHANGED)) shareSoon(player)
                 // Only once the current track is ready: covers don't compete with its start.
                 if (p.playbackState == Player.STATE_READY &&
                     events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_PLAYBACK_STATE_CHANGED)) preloadCovers(player)
@@ -451,13 +455,29 @@ class PlaybackService : MediaSessionService() {
         val cm = getSystemService(ConnectivityManager::class.java)
         while (true) {
             delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
-            val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrNull()
+            val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrElse { continue }
             if (h != null && h.playing && !app.handoffs.toldToStop(h.device) && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
                 pauseTaken(player)
                 return
             }
+            share(player)
         }
+    }
+
+    private var shareJob: Job? = null
+
+    /** After a seek or an edit of the queue; several in a row are written once. */
+    private fun shareSoon(player: Player) {
+        shareJob?.cancel()
+        shareJob = app.scope.launch(Dispatchers.Main) { delay(1000); share(player) }
+    }
+
+    /** Has the shared queue say what plays here when it doesn't, so that the computers show and take over the right spot. */
+    private fun share(player: Player) {
+        if (!player.isPlaying || !app.handoffs.behind(player.upcomingIds(), player.currentPosition)) return
+        app.handoffs.write(app.b2, player.playedIds(), player.upcomingIds(), player.currentPosition, true,
+            onTaken = { app.scope.launch(Dispatchers.Main) { pauseTaken(player) } })
     }
 
     /** A computer plays the session now: this phone pauses, without writing that over its play. */

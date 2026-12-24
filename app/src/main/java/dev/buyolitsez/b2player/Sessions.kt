@@ -20,10 +20,9 @@ class Sessions(private val app: App) {
 
     /** Off the main thread. Without network, the copy here. */
     fun load(): List<SavedQueue> = synchronized(this) {
-        val remote = runCatching { app.b2.fetchOrNull(KEY)?.let { parse(it.decodeToString()) }.orEmpty() }
-            .onFailure { AppLog.w("sessions", "Recently played fetch failed", it) }.getOrNull() ?: return local
-        if (!prefs.getBoolean("dirty", false)) return remote.also { save(it, false) }
-        merged(remote).also { save(it, true); upload(it) }
+        if (prefs.getBoolean("dirty", false)) return send { it }
+        runCatching { app.b2.fetchOrNull(KEY)?.let { parse(it.decodeToString()) }.orEmpty() }
+            .onSuccess { save(it, false) }.onFailure { AppLog.w("sessions", "Recently played fetch failed", it) }.getOrDefault(local)
     }
 
     /** Puts [q] at the top, in place of an older entry of the same session or of the same album, playlist and so on. */
@@ -35,31 +34,36 @@ class Sessions(private val app: App) {
 
     private fun edit(done: (List<SavedQueue>) -> Unit, f: (List<SavedQueue>) -> List<SavedQueue>) = writer.execute {
         synchronized(this) {
-            val remote = runCatching { app.b2.fetchOrNull(KEY)?.let { parse(it.decodeToString()) }.orEmpty() }.getOrNull()
-            val base = if (remote == null) local else if (prefs.getBoolean("dirty", false)) merged(remote) else remote
             // the queues saved for later before this, once
             val saved = app.library.savedQueues().mapIndexed { i, q ->
                 val time = q.time.takeIf { it > 0 } ?: (i + 1L)
                 q.copy(time = time, session = time, device = "phone")
             }
+            val list = send { list -> f(list + saved).sortedByDescending { it.time }.take(MAX) }
             if (saved.isNotEmpty()) app.library.dropSavedQueues()
-            val list = f(base + saved).sortedByDescending { it.time }.take(MAX)
-            save(list, true)
             done(list)
-            upload(list)
         }
     }
 
-    /** The bucket's list with the entries of the one here, the newer copy of each session winning. */
+    /** Edits the bucket's list, with the edits here that didn't reach it before; without network the copy here. */
+    private fun send(f: (List<SavedQueue>) -> List<SavedQueue>): List<SavedQueue> {
+        val dirty = prefs.getBoolean("dirty", false)
+        var list = f(local)
+        runCatching {
+            app.b2.edit(KEY, "application/json") { data ->
+                val remote = data?.let { parse(it.decodeToString()) }.orEmpty()
+                list = f(if (dirty) merged(remote) else remote)
+                format(list).toByteArray()
+            }
+        }.onSuccess { save(list, false) }.onFailure { save(list, true); AppLog.w("sessions", "Recently played upload failed", it) }
+        return list
+    }
+
+    /** The bucket's list with the entries of the one here, the newer copy of each session and of each album or playlist winning. */
     private fun merged(remote: List<SavedQueue>) =
-        (local + remote).sortedByDescending { it.time }.distinctBy { it.session }.take(MAX)
+        (local + remote).sortedByDescending { it.time }.distinctBy { it.session }.distinctBy { it.key }.take(MAX)
 
     private fun save(list: List<SavedQueue>, dirty: Boolean) = prefs.edit().putString("list", format(list)).putBoolean("dirty", dirty).apply()
-
-    private fun upload(list: List<SavedQueue>) = runCatching {
-        app.b2.upload(KEY, format(list).toByteArray(), "application/json")
-        prefs.edit().putBoolean("dirty", false).apply()
-    }.onFailure { AppLog.w("sessions", "Recently played upload failed", it) }
 
     /** One entry per album, playlist and so on: what it can be built from, else its name. */
     private val SavedQueue.key get() = source.ifEmpty { "name:$name" }

@@ -9,6 +9,17 @@ def shows(phone, text):
     until(f"the phone shows {text}", lambda: phone.ui(textContains=text).exists)
 
 
+def only_liked(phone):
+    """The queue filter on the album First: returns what it leaves."""
+    phone.now_playing()
+    phone.ui(text="Next").click()
+    phone.ui(text="Liked").click()
+    liked = [t for t in FIRST if t in LIKED]
+    until("only the liked tracks are left", lambda: phone.ui(textContains=f"1 of {len(liked)}").exists)
+    phone.ui.press("back")
+    return liked
+
+
 def test_play_here_stops_the_computer(bucket, mac, arch, phone):
     arch.play(FIRST[2])
     plays(arch, FIRST[2])
@@ -90,12 +101,7 @@ def test_a_long_shuffled_queue_goes_whole(bucket, mac, phone):
 def test_a_filtered_queue_goes_whole(bucket, mac, phone):
     phone.play_album("First")
     plays(phone, FIRST[0])
-    phone.now_playing()
-    phone.ui(text="Next").click()
-    phone.ui(text="Liked").click()
-    liked = [t for t in FIRST if t in LIKED]
-    until("only the liked tracks are left", lambda: phone.ui(textContains=f"1 of {len(liked)}").exists)
-    phone.ui.press("back")
+    liked = only_liked(phone)
     phone.play_on("Mac")
     plays(mac, FIRST[0])
     stops(phone)
@@ -127,3 +133,41 @@ def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone):
     plays(mac, SECOND[2])
     stops(phone)
     assert mac.state()[0]
+
+
+def test_a_seek_and_an_edited_queue_are_written(bucket, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    written(bucket, "phone")
+    phone.now_playing()
+    phone.ui(className="android.widget.SeekBar").click()
+    until("the spot is written", lambda: 80_000 < bucket.get_json(NOW)["position_ms"] < 100_000, 10)
+    liked = only_liked(phone)
+    until("the queue is written", lambda: bucket.get_json(NOW)["queue"] == liked, 10)
+
+
+def test_the_queue_edited_while_the_computer_plays(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.play_on("Mac")
+    plays(mac, FIRST[0])
+    stops(phone)
+    written(bucket, "mac")
+    mac.command("seek 60")
+    plays(mac, FIRST[0], 60)
+    liked = only_liked(phone)
+    until("the computer has the queue", lambda: (h := bucket.get_json(NOW))["device"] == "mac" and h["queue"] == liked, 15)
+    assert mac.state()[2] > 60, "the track started again"
+    phone.tap("Next track")
+    plays(mac, liked[1])
+
+
+def test_likes_while_the_computer_likes_too(bucket, mac, phone):
+    likes = "state/likes.json"
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.tap("Next track")
+    plays(phone, FIRST[1])
+    bucket.meanwhile[likes] = lambda: bucket.put_json(likes, {"added": [SECOND[1]], "removed": []})
+    phone.like_from_shade()
+    until("both likes are there", lambda: bucket.get_json(likes)["added"] == [FIRST[1], SECOND[1]])

@@ -4,7 +4,7 @@ package dev.buyolitsez.b2player
  * The shared queue in state/now-playing.json, written by the phone or by cmus on the computer: the tracks played
  * before the current one, the current one and the ones after it, and the position. [queue] starts at the current track.
  * [to]: the device asked to play it now, "phone" from cmus or "mac" / "arch" from the phone; with "action": "pause" in the
- * file, to pause instead. [from]: the device it played on before, which stops now that this one plays.
+ * file, to pause instead, or "queue", to play on what it plays with the queue edited here after it. [from]: the device it played on before, which stops now that this one plays.
  * It is one session, played on whichever device: [session] is when it was started (0 in files of older versions),
  * [name] and [source] say what it was started from, see SavedQueue in the app.
  */
