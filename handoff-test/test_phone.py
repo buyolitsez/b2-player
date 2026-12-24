@@ -2,7 +2,7 @@
 import re
 
 from conftest import DAY, NOW, from_device, plays, stops, until, written
-from library import FIRST, LIKED, LONG, SECOND, title
+from library import FIRST, LIKED, LONG, SECOND
 
 
 def shows(phone, text):
