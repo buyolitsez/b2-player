@@ -172,6 +172,8 @@ class Remote(private val ui: Ui) {
             app.handoffs.quiet = true
             c.pause()
         }
+        // Silenced for a moment by another app's sound as cmus took over: it must not play on by itself after that.
+        else if (h.playing && h.from == "phone") c.pause()
         app.handoffs.taken(h)
         val past = h.past.filter { it in byId }
         val ids = past + h.queue.filter { it in byId }

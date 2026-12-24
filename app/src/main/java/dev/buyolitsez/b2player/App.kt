@@ -302,21 +302,23 @@ class App : Application() {
         }
         json.put("albums", kept)
         val hide = paths.toMutableSet()
-        for (d in dirs) if (left.none { it.startsWith("$d/") }) hide += b2.list("$prefix$d/").map { it.removePrefix(prefix) }
         val bytes = ByteArrayOutputStream().also { out ->
             GZIPOutputStream(out).use { it.write(json.toString().toByteArray()) }
         }.toByteArray()
         // the catalog goes first: hidden files that it still lists would not play
         b2.upload("catalog.json.gz", bytes, "application/gzip")
-        hide.forEach { b2.hide(prefix + it) }
-        catalog.value?.tracks?.filter { it.path in paths && it.liteSize > 0 }?.distinctBy { it.path }
-            ?.forEach { b2.hide(Library.litePath(it.path)) }
-        val listed = b2.fetchOrNull("state/deleted.tsv")?.decodeToString().orEmpty()
-        b2.upload("state/deleted.tsv", (listed + hide.joinToString("") { "$it\n" }).toByteArray(), "text/tab-separated-values")
+        val gone = catalog.value?.tracks.orEmpty().filter { it.path in paths }
         library.catalogFile.writeBytes(bytes)
         library.catalogSha = sha1Hex(bytes)
-        catalog.value?.tracks?.filter { it.path in paths }?.forEach { library.deleteDownload(it) }
+        // the tracks leave the screens here: hiding the files of an artist one by one takes a while
         catalog.value = Catalog.parse(bytes)
+        gone.forEach { library.deleteDownload(it) }
+        for (d in dirs) if (left.none { it.startsWith("$d/") }) hide += b2.list("$prefix$d/").map { it.removePrefix(prefix) }
+        // listed before they are hidden: if the app is closed halfway, the computer must not publish them again
+        val listed = b2.fetchOrNull("state/deleted.tsv")?.decodeToString().orEmpty()
+        b2.upload("state/deleted.tsv", (listed + hide.joinToString("") { "$it\n" }).toByteArray(), "text/tab-separated-values")
+        hide.forEach { b2.hide(prefix + it) }
+        gone.filter { it.liteSize > 0 }.distinctBy { it.path }.forEach { b2.hide(Library.litePath(it.path)) }
         return deleted
     }
 

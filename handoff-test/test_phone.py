@@ -1,4 +1,6 @@
 """Playback between the phone and the computers."""
+import re
+
 from conftest import DAY, NOW, from_device, plays, stops, until, written
 from library import FIRST, LIKED, LONG, SECOND
 
@@ -63,6 +65,8 @@ def test_play_on_the_computer_what_the_phone_paused(bucket, mac, phone):
     written(bucket, "mac")
     mac.pause()
     written(bucket, "mac", playing=False)
+    # while the phone still has the computer playing, an album plays there
+    until("the phone takes the pause over", lambda: re.search(r"Take over \d+ tracks from mac at 0$", phone.log(), re.M))
     phone.play_album("First")
     plays(phone, FIRST[0])
     phone.tap("Pause")
