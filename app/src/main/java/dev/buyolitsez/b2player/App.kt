@@ -34,6 +34,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -283,30 +284,33 @@ class App : Application() {
      */
     fun deleteFromBucket(tracks: List<Track>): Int {
         val paths = tracks.map { it.path }.toSet()
-        // the published catalog, not the loaded one, so that nothing published since is lost
-        val json = JSONObject(GZIPInputStream(b2.open("catalog.json.gz").inputStream).use { it.readBytes().decodeToString() })
-        val prefix = json.optString("musicPrefix", "music/")
-        val albums = json.getJSONArray("albums")
-        val kept = JSONArray()
+        var prefix = ""
         val dirs = HashSet<String>(); val left = HashSet<String>()
         var deleted = 0
-        for (i in 0 until albums.length()) {
-            val al = albums.getJSONObject(i)
-            val all = al.getJSONArray("tracks")
-            val keep = JSONArray()
-            for (j in 0 until all.length()) {
-                val path = all.getJSONObject(j).getString("path")
-                if (path in paths) { dirs += al.getString("dir"); deleted++ } else { keep.put(all.getJSONObject(j)); left += path }
+        var bytes = ByteArray(0)
+        // The published catalog, not the loaded one, so that nothing published since is lost.
+        // It goes first: hidden files that it still lists would not play.
+        b2.edit("catalog.json.gz", "application/gzip") { data ->
+            val json = JSONObject(GZIPInputStream((data ?: throw IOException("No catalog")).inputStream()).use { it.readBytes().decodeToString() })
+            prefix = json.optString("musicPrefix", "music/")
+            val albums = json.getJSONArray("albums")
+            val kept = JSONArray()
+            left.clear(); deleted = 0
+            for (i in 0 until albums.length()) {
+                val al = albums.getJSONObject(i)
+                val all = al.getJSONArray("tracks")
+                val keep = JSONArray()
+                for (j in 0 until all.length()) {
+                    val path = all.getJSONObject(j).getString("path")
+                    if (path in paths) { dirs += al.getString("dir"); deleted++ } else { keep.put(all.getJSONObject(j)); left += path }
+                }
+                if (keep.length() > 0) kept.put(al.put("tracks", keep))
             }
-            if (keep.length() > 0) kept.put(al.put("tracks", keep))
+            json.put("albums", kept)
+            bytes = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(json.toString().toByteArray()) } }.toByteArray()
+            bytes
         }
-        json.put("albums", kept)
         val hide = paths.toMutableSet()
-        val bytes = ByteArrayOutputStream().also { out ->
-            GZIPOutputStream(out).use { it.write(json.toString().toByteArray()) }
-        }.toByteArray()
-        // the catalog goes first: hidden files that it still lists would not play
-        b2.upload("catalog.json.gz", bytes, "application/gzip")
         val gone = catalog.value?.tracks.orEmpty().filter { it.path in paths }
         library.catalogFile.writeBytes(bytes)
         library.catalogSha = sha1Hex(bytes)
@@ -315,8 +319,9 @@ class App : Application() {
         gone.forEach { library.deleteDownload(it) }
         for (d in dirs) if (left.none { it.startsWith("$d/") }) hide += b2.list("$prefix$d/").map { it.removePrefix(prefix) }
         // listed before they are hidden: if the app is closed halfway, the computer must not publish them again
-        val listed = b2.fetchOrNull("state/deleted.tsv")?.decodeToString().orEmpty()
-        b2.upload("state/deleted.tsv", (listed + hide.joinToString("") { "$it\n" }).toByteArray(), "text/tab-separated-values")
+        b2.edit("state/deleted.tsv", "text/tab-separated-values") { listed ->
+            (listed?.decodeToString().orEmpty() + hide.joinToString("") { "$it\n" }).toByteArray()
+        }
         hide.forEach { b2.hide(prefix + it) }
         gone.filter { it.liteSize > 0 }.distinctBy { it.path }.forEach { b2.hide(Library.litePath(it.path)) }
         return deleted

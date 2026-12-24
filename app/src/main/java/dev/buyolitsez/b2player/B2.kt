@@ -123,21 +123,63 @@ class B2(private val context: Context) {
     /** Auth for a change in the bucket; a key without writeFiles fails here instead of with 401 from B2. */
     private fun writeAuth(): Auth = auth().also { if (!it.canWrite) throw ReadOnlyKey() }
 
-    /** Uploads a small file (needs a key with writeFiles) and returns its fileId. */
+    /**
+     * Uploads a small file (needs a key with writeFiles) and returns its fileId. A busy or refused upload address is
+     * no reason to fail: B2 asks to get another one then.
+     */
     fun upload(key: String, bytes: ByteArray, contentType: String): String = reauthorizing {
         val a = writeAuth()
-        val up = post("${a.apiUrl}/b2api/v2/b2_get_upload_url", a.token, JSONObject().put("bucketId", bucketId(a)))
-        val c = URL(up.getString("uploadUrl")).openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.doOutput = true
-        c.setRequestProperty("Authorization", up.getString("authorizationToken"))
-        c.setRequestProperty("X-Bz-File-Name", Uri.encode(key, "/"))
-        c.setRequestProperty("Content-Type", contentType)
-        c.setRequestProperty("X-Bz-Content-Sha1", sha1Hex(bytes))
-        c.setFixedLengthStreamingMode(bytes.size)
-        c.connectTimeout = 15000; c.readTimeout = 30000
-        c.outputStream.use { it.write(bytes) }
-        if (c.responseCode != 200) throw IOException("upload $key: HTTP ${c.responseCode}")
-        JSONObject(c.inputStream.bufferedReader().readText()).getString("fileId")
+        var code = 0
+        repeat(3) {
+            val up = post("${a.apiUrl}/b2api/v2/b2_get_upload_url", a.token, JSONObject().put("bucketId", bucketId(a)))
+            val c = URL(up.getString("uploadUrl")).openConnection() as HttpURLConnection
+            c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("Authorization", up.getString("authorizationToken"))
+            c.setRequestProperty("X-Bz-File-Name", Uri.encode(key, "/"))
+            c.setRequestProperty("Content-Type", contentType)
+            c.setRequestProperty("X-Bz-Content-Sha1", sha1Hex(bytes))
+            c.setFixedLengthStreamingMode(bytes.size)
+            c.connectTimeout = 15000; c.readTimeout = 30000
+            c.outputStream.use { it.write(bytes) }
+            code = c.responseCode
+            if (code == 200) return@reauthorizing JSONObject(c.inputStream.bufferedReader().readText()).getString("fileId")
+            if (code != 401 && code != 408 && code != 429 && code < 500) throw IOException("upload $key: HTTP $code")
+        }
+        throw IOException("upload $key: HTTP $code")
+    }
+
+    /**
+     * Rewrites a small file as [change] gives it: its argument is null when there is no file, and so is its result to leave
+     * the file alone. cmus and the scripts on the computers write the files in state/ too, and B2 has no write on a condition.
+     * So the write is followed by a look at the version it replaced: if that is not the one read, another device wrote in
+     * between, and the change is made again on what it wrote.
+     */
+    fun edit(key: String, contentType: String, change: (ByteArray?) -> ByteArray?) {
+        val got = fetch(key)
+        var data = got?.first
+        var read = got?.second
+        var there = data
+        while (true) {
+            val new = change(data) ?: data
+            if (new == null || new.contentEquals(there)) return
+            val written = upload(key, new, contentType)
+            there = new
+            val before = replaced(key, written)
+            if (before == read) return
+            AppLog.i("b2", "$key was written elsewhere meanwhile: changed again on top of that")
+            data = before?.let { fetch(key, it)?.first }
+            read = written
+        }
+    }
+
+    /** The fileId of the version of [key] that the version [fileId] replaced, null when there was no file. */
+    private fun replaced(key: String, fileId: String): String? = reauthorizing {
+        val a = auth()
+        val files = post("${a.apiUrl}/b2api/v2/b2_list_file_versions", a.token,
+            JSONObject().put("bucketId", bucketId(a)).put("prefix", key).put("startFileName", key).put("maxFileCount", 100)).getJSONArray("files")
+        // newest first
+        (0 until files.length()).map { files.getJSONObject(it) }.filter { it.getString("fileName") == key }
+            .dropWhile { it.getString("fileId") != fileId }.getOrNull(1)?.takeIf { it.getString("action") == "upload" }?.getString("fileId")
     }
 
     /** Removes one stored version of a file (the bucket keeps old versions otherwise). */
@@ -168,13 +210,16 @@ class B2(private val context: Context) {
     }
 
     /** Small object as bytes, or null when it does not exist. */
-    fun fetchOrNull(key: String): ByteArray? = reauthorizing {
-        val (url, token) = request(key)
+    fun fetchOrNull(key: String): ByteArray? = fetch(key)?.first
+
+    /** A small object, or the version [fileId] of it, with its fileId. */
+    private fun fetch(key: String, fileId: String? = null): Pair<ByteArray, String?>? = reauthorizing {
+        val (url, token) = if (fileId == null) request(key) else auth().let { "${it.downloadUrl}/b2api/v2/b2_download_file_by_id?fileId=$fileId" to it.token }
         val c = URL(url).openConnection() as HttpURLConnection
         c.setRequestProperty("Authorization", token)
         c.connectTimeout = 15000; c.readTimeout = 30000
         when (c.responseCode) {
-            200 -> c.inputStream.use { it.readBytes() }
+            200 -> c.inputStream.use { it.readBytes() } to c.getHeaderField("x-bz-file-id")
             404 -> null
             401 -> throw Unauthorized("GET $key: HTTP 401")
             else -> throw IOException("GET $key: HTTP ${c.responseCode}")

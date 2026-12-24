@@ -175,26 +175,31 @@ class Library(private val context: Context, private val cache: Cache, private va
     fun syncLikes(b2: B2): Set<String> = synchronized(syncLock) {
         val (plus, minus) = synchronized(likesLock) { set("liked+").toSet() to set("liked-").toSet() }
         val localTimes = likeTimes
-        val j = b2.fetchOrNull(LIKES)?.let { JSONObject(it.decodeToString()) }
-        fun arr(k: String) = j?.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
-        val remotePlus = arr("added"); val remoteMinus = arr("removed"); val remoteTimes = times(j?.optJSONObject("times"))
         fun merge(remote: Set<String>, base: Set<String>, local: Set<String>) = remote + (local - base) - (base - local)
-        val newPlus = merge(remotePlus, set("synced+").toSet(), plus)
-        val newMinus = merge(remoteMinus, set("synced-").toSet(), minus)
-        // cmus writes no times, and a writer that doesn't know them drops them: likes new since the last
-        // sync get the time they are seen (on the first sync all are old), and known times are put back.
-        val now = System.currentTimeMillis()
-        val fresh = if (prefs.contains("synced+")) newPlus - set("synced+") else emptySet()
-        val newTimes = newPlus.mapNotNull { id ->
-            (maxOf(remoteTimes[id] ?: 0, localTimes[id] ?: 0).takeIf { it > 0 } ?: now.takeIf { id in fresh })?.let { id to it }
-        }.toMap()
-        if (newPlus != remotePlus || newMinus != remoteMinus || newTimes != remoteTimes) {
-            val out = JSONObject().put("version", 1).put("added", JSONArray(newPlus.sorted())).put("removed", JSONArray(newMinus.sorted()))
-                .put("times", JSONObject(newTimes.toSortedMap()))
-            try { b2.upload(LIKES, out.toString(1).toByteArray(), "application/json") }
-            // With only times to fill in, a read-only key still takes the likes from the bucket.
-            catch (e: B2.ReadOnlyKey) { if (newPlus != remotePlus || newMinus != remoteMinus) throw e }
+        var newPlus = emptySet<String>(); var newMinus = emptySet<String>(); var newTimes = emptyMap<String, Long>()
+        var timesOnly = false
+        try {
+            b2.edit(LIKES, "application/json") { data ->
+                val j = data?.let { JSONObject(it.decodeToString()) }
+                fun arr(k: String) = j?.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet()
+                val remotePlus = arr("added"); val remoteMinus = arr("removed"); val remoteTimes = times(j?.optJSONObject("times"))
+                newPlus = merge(remotePlus, set("synced+").toSet(), plus)
+                newMinus = merge(remoteMinus, set("synced-").toSet(), minus)
+                // A writer that doesn't know the times drops them: likes new since the last sync get the time they are
+                // seen (on the first sync all are old), and known times are put back.
+                val now = System.currentTimeMillis()
+                val fresh = if (prefs.contains("synced+")) newPlus - set("synced+") else emptySet()
+                newTimes = newPlus.mapNotNull { id ->
+                    (maxOf(remoteTimes[id] ?: 0, localTimes[id] ?: 0).takeIf { it > 0 } ?: now.takeIf { id in fresh })?.let { id to it }
+                }.toMap()
+                timesOnly = newPlus == remotePlus && newMinus == remoteMinus
+                if (timesOnly && newTimes == remoteTimes) null
+                else JSONObject().put("version", 1).put("added", JSONArray(newPlus.sorted())).put("removed", JSONArray(newMinus.sorted()))
+                    .put("times", JSONObject(newTimes.toSortedMap())).toString(1).toByteArray()
+            }
         }
+        // With only times to fill in, a read-only key still takes the likes from the bucket.
+        catch (e: B2.ReadOnlyKey) { if (!timesOnly) throw e }
         return synchronized(likesLock) {
             // A like made during the sync stays on top; the sync it started uploads it.
             val localPlus = merge(newPlus, plus, set("liked+")); val localMinus = merge(newMinus, minus, set("liked-"))

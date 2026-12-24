@@ -72,15 +72,15 @@ fun readTags(app: App, t: Track): TrackTags {
 object TagEdits {
     const val KEY = "state/tags.json"
 
-    private fun all(b2: B2) = b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()).optJSONObject("tracks") } ?: JSONObject()
+    private fun tracks(data: ByteArray?) = data?.let { JSONObject(it.decodeToString()).optJSONObject("tracks") } ?: JSONObject()
 
     fun get(b2: B2, path: String): Map<String, String> =
-        all(b2).optJSONObject(path)?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
+        tracks(b2.fetchOrNull(KEY)).optJSONObject(path)?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
 
-    fun set(b2: B2, path: String, edits: Map<String, String>) {
-        val tracks = all(b2)
+    fun set(b2: B2, path: String, edits: Map<String, String>) = b2.edit(KEY, "application/json") { data ->
+        val tracks = tracks(data)
         if (edits.isEmpty()) tracks.remove(path) else tracks.put(path, JSONObject(edits))
-        b2.upload(KEY, JSONObject().put("version", 1).put("tracks", tracks).toString(1).toByteArray(), "application/json")
+        JSONObject().put("version", 1).put("tracks", tracks).toString(1).toByteArray()
     }
 }
 

@@ -104,6 +104,11 @@ class Phone:
         self.ui(description="Play", packageName="com.android.systemui").click()
         self.ui.press("back")
 
+    def like_from_shade(self):
+        self.ui.open_notification()
+        self.ui(description="Like", packageName="com.android.systemui").click()
+        self.ui.press("back")
+
     def state(self):
         """(playing, title of the track, position in seconds), from the media session."""
         out = self.shell("dumpsys media_session; cat /proc/uptime")

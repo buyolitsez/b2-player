@@ -9,6 +9,8 @@ import java.util.UUID
 /** User playlists, kept in prefs and synced to state/playlists.json in the bucket. */
 class Playlists(context: Context) {
     private val prefs = context.getSharedPreferences("playlists", Context.MODE_PRIVATE)
+    /** One sync at a time: one that read the bucket before another uploaded an edit would put the old copy back here. */
+    private val syncLock = Any()
 
     @get:Synchronized
     var all: List<Playlist>
@@ -34,12 +36,15 @@ class Playlists(context: Context) {
      * network part runs without the lock, so edits made meanwhile are kept and sent next time. Returns whether
      * the playlists here changed.
      */
-    fun sync(b2: B2): Boolean {
+    fun sync(b2: B2): Boolean = synchronized(syncLock) {
         val (dirty, data) = synchronized(this) { prefs.getBoolean("dirty", false) to prefs.getString("data", null) }
-        val remote = b2.fetchOrNull(KEY)?.decodeToString()
         if (dirty) {
-            val merged = toJson(remote?.let { mergePlaylists(parse(prefs.getString("base", null)), parse(data), parse(it)) } ?: parse(data)).toString(1)
-            b2.upload(KEY, merged.toByteArray(), "application/json")
+            var merged = ""
+            b2.edit(KEY, "application/json") { remote ->
+                val list = remote?.let { mergePlaylists(parse(prefs.getString("base", null)), parse(data), parse(it.decodeToString())) } ?: parse(data)
+                merged = toJson(list).toString(1)
+                merged.toByteArray()
+            }
             // After a newer edit the local copy lacks the merged-in changes: the old base keeps them coming next time.
             return synchronized(this) {
                 if (prefs.getString("data", null) != data) return false
@@ -47,7 +52,7 @@ class Playlists(context: Context) {
                 merged != data
             }
         }
-        if (remote == null) return false
+        val remote = b2.fetchOrNull(KEY)?.decodeToString() ?: return false
         return synchronized(this) {
             if (prefs.getBoolean("dirty", false) || prefs.getString("data", null) == remote) return false
             prefs.edit().putString("data", remote).putString("base", remote).apply()
@@ -105,13 +110,13 @@ class History(context: Context) {
     fun clear() { file.delete(); cache = emptyList() }
 
     /** The network calls run outside the lock, so that [all] on the main thread never waits for them. */
-    fun sync(b2: B2) {
-        val remote = b2.fetchOrNull(KEY)?.decodeToString()?.let { parseHistory(it) } ?: emptyList()
+    fun sync(b2: B2) = b2.edit(KEY, "text/tab-separated-values") { data ->
+        val remote = data?.let { parseHistory(it.decodeToString()) } ?: emptyList()
         val merged = synchronized(this) {
             val local = all()
             mergeHistory(local, remote).also { if (it != local) { file.writeText(formatHistory(it)); cache = it } }
         }
-        if (merged != remote) b2.upload(KEY, formatHistory(merged).toByteArray(), "text/tab-separated-values")
+        if (merged != remote) formatHistory(merged).toByteArray() else null
     }
 
     /** Renames made on the computer: [moved] maps an old track id to its new one. */
@@ -140,14 +145,16 @@ class Ratings(context: Context) {
         prefs.edit().putString("local", toJson(local).toString()).apply()
     }
 
+    private val syncLock = Any()   // see Playlists
+
     /** Puts the local ratings on top of the bucket copy. Returns whether the shown ratings changed. */
-    fun sync(b2: B2): Boolean {
+    fun sync(b2: B2): Boolean = synchronized(syncLock) {
         val sent = synchronized(this) { local }
         val before = synchronized(this) { remote + local }
-        var fetched = b2.fetchOrNull(KEY)?.let { parse(it.decodeToString()) } ?: emptyMap()
-        if (sent.isNotEmpty()) {
-            fetched = fetched + sent
-            b2.upload(KEY, toJson(fetched).toString(1).toByteArray(), "application/json")
+        var fetched = emptyMap<String, JSONObject>()
+        b2.edit(KEY, "application/json") { data ->
+            fetched = data?.let { parse(it.decodeToString()) }.orEmpty() + sent
+            if (sent.isEmpty()) null else toJson(fetched).toString(1).toByteArray()
         }
         return synchronized(this) {
             remote = fetched
@@ -195,8 +202,10 @@ class Obsessions(context: Context) {
 
     @Synchronized fun remove(o: Obsession) { all = all.filter { it != o } }
 
+    private val syncLock = Any()   // see Playlists
+
     /** Returns whether the obsessions here changed. */
-    fun sync(b2: B2): Boolean {
+    fun sync(b2: B2): Boolean = synchronized(syncLock) {
         val (dirty, sent) = synchronized(this) { prefs.getBoolean("dirty", false) to all }
         if (dirty) {
             b2.upload(KEY, toJson(sent).toString(1).toByteArray(), "application/json")
