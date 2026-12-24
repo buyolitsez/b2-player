@@ -529,6 +529,9 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         private set
     val recentShown get() = recent.filter { it.session != library.sessionId && (library.sessionSource.isEmpty() || it.source != library.sessionSource) }
 
+    /** The last picks of Discover. */
+    var suggestions: Suggestions? = null
+
     fun loadRecent() = scope.launch {
         runCatching { withContext(Dispatchers.IO) { app.sessions.load() } }
             .onSuccess { recent = it }.onFailure { AppLog.w("sessions", "Recently played load failed", it) }

@@ -338,11 +338,12 @@ class Library(private val context: Context, private val cache: Cache, private va
      * replaced (tags rewritten by apply-tags.py), and old cached bytes must not mix with new ones.
      */
     fun dropStaleCache(c: Catalog) {
-        val sizes = c.tracks.associate { uriFor(it.path).toString() to it.size } +
-            c.tracks.filter { it.liteSize > 0 }.associate { liteUriFor(it.path).toString() to it.liteSize }
+        val byPath = c.tracks.associateBy { it.path }
         for (key in cache.keys.toList()) {
             val cached = ContentMetadata.getContentLength(cache.getContentMetadata(key))
-            val size = sizes[key] ?: continue
+            val path = Uri.parse(key).path.orEmpty().removePrefix("/")
+            val size = byPath[path.removePrefix(MUSIC)]?.size?.takeIf { path.startsWith(MUSIC) }
+                ?: byPath[path.removePrefix(LITE).removeSuffix(".mp4")]?.liteSize?.takeIf { path.startsWith(LITE) } ?: continue
             if (cached > 0 && size > 0 && cached != size) { cache.removeResource(key); AppLog.i("cache", "Dropped stale $key") }
         }
     }
