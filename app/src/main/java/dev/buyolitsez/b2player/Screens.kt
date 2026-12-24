@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -250,7 +251,9 @@ private fun PeriodSheet(ui: Ui, title: String, noun: String, items: () -> List<D
                 }
                 if (stops.size > 1) Slider(
                     (if (days == 0) stops.lastIndex else stops.indexOfLast { it in 1..days }.coerceAtLeast(0)).toFloat(),
-                    { days = stops[it.roundToInt()] }, valueRange = 0f..stops.lastIndex.toFloat(),
+                    { days = stops[it.roundToInt()] },
+                    // The thumb at "All time" is close to the edge, where a drag would go back instead.
+                    Modifier.systemGestureExclusion(), valueRange = 0f..stops.lastIndex.toFloat(),
                     onValueChangeFinished = { ui.prefs.recentDays.set(days) },
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
