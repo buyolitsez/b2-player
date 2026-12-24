@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same for Android 10 and 11, see backup_rules.xml. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="b2.xml" />
+    <exclude domain="sharedpref" path="assistant.xml" />
+    <exclude domain="sharedpref" path="lastfm.xml" />
+</full-backup-content>

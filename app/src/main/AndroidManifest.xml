@@ -25,6 +25,8 @@
     <application
         android:name=".App"
         android:usesCleartextTraffic="true"
+        android:dataExtractionRules="@xml/backup_rules"
+        android:fullBackupContent="@xml/backup_rules_11"
         android:label="B2 Player"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
