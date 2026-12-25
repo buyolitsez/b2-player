@@ -321,7 +321,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
     }
     // Screens without a list to search in, where the search button opens the Search tab.
     val searchesLibrary = screen == Screen.Root && ui.tab != Tab.Search || screen is Screen.AlbumView || screen == Screen.HistoryView || screen == Screen.ObsessionsView ||
-        screen is Screen.SimilarView
+        screen is Screen.SimilarView || screen is Screen.SimilarAlbumsView || screen is Screen.SimilarArtistsView
     // Screens that follow the library's like filter; Discover picks from everything.
     val likeFiltered = screen == Screen.Root && !(ui.tab == Tab.Library && ui.section == LibrarySection.Discover) ||
         screen is Screen.AlbumView || screen is Screen.ArtistView || screen is Screen.GenreView || screen is Screen.FolderView || screen is Screen.PlaylistView
@@ -339,7 +339,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                         val title = when (screen) {
                             // These screens show their name in a large header of their own.
                             is Screen.AlbumView, is Screen.ArtistView, is Screen.GenreView, is Screen.FolderView, is Screen.PlaylistView, is Screen.DiscoverView,
-                            Screen.LikedView, Screen.Settings, Screen.Accounts, is Screen.AddAlbumsView -> ""
+                            is Screen.SimilarAlbumsView, is Screen.SimilarArtistsView, Screen.LikedView, Screen.Settings, Screen.Accounts, is Screen.AddAlbumsView -> ""
                             Screen.HistoryView -> "History and stats"
                             Screen.ObsessionsView -> "Obsessions"
                             is Screen.SimilarView -> "Similar tracks"
@@ -373,7 +373,7 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                                 }
                             }
                         }
-                        if (screen is Screen.ArtistView && !ui.prefs.artistTracks.value || screen is Screen.GenreView ||
+                        if (screen is Screen.ArtistView && !ui.prefs.artistTracks.value || screen is Screen.GenreView || screen is Screen.SimilarAlbumsView ||
                             screen is Screen.DiscoverView && screen.pick != Pick.Likes && screen.pick != Pick.Similar) {
                             IconButton({ ui.prefs.albumGrid.set(!ui.prefs.albumGrid.value) }) {
                                 Icon(if (ui.prefs.albumGrid.value) Icons.Default.ViewList else Icons.Default.GridView, null)
@@ -476,6 +476,8 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             screen == Screen.ObsessionsView -> ObsessionsScreen(ui, full)
                             screen is Screen.DiscoverView -> DiscoverScreen(ui, full, screen.pick)
                             screen is Screen.SimilarView -> SimilarScreen(ui, full, screen.track)
+                            screen is Screen.SimilarAlbumsView -> SimilarAlbumsScreen(ui, full, screen.album)
+                            screen is Screen.SimilarArtistsView -> SimilarArtistsScreen(ui, full, screen.name)
                             else -> when (ui.tab) {
                                 Tab.Library -> Column {
                                     Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {

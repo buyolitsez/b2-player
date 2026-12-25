@@ -441,6 +441,8 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
         Column {
             ScreenTitle(name, plural(albums.size, "album"), Modifier)
             PlayButtons(ui, "artist:$name", name, if (byTracks.value) shownTracks else tracks, count = true, order = order.takeIf { byTracks.value }, all = tracks, menu = { close ->
+                if (ui.library.soundFile.exists()) DropdownMenuItem({ Text("Similar artists") }, { close(); ui.open(Screen.SimilarArtistsView(name)) },
+                    leadingIcon = { Icon(Icons.Default.GraphicEq, null) })
                 DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(name, tracks, true) },
                     leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
             })
@@ -696,6 +698,8 @@ fun AlbumScreen(ui: Ui, a: Album) {
                     RatingPicker(ui.rating(a)) { ui.setRating(a, it) }
                 }
                 Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, source = "album:${a.id}", menu = { close ->
+                    if (ui.library.soundFile.exists()) DropdownMenuItem({ Text("Similar albums") }, { close(); ui.open(Screen.SimilarAlbumsView(a)) },
+                        leadingIcon = { Icon(Icons.Default.GraphicEq, null) })
                     DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(a.title, a.tracks, true) },
                         leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
                 }) }

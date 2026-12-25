@@ -22,15 +22,28 @@ class Sound(private val bytes: ByteArray) {
      * of the seeds in another version. Tracks that weren't analyzed are left out; empty when none of the seeds was.
      */
     fun closest(seeds: List<Track>, from: List<Track>): List<Track> {
-        val mean = FloatArray(dim)
-        for (at in seeds.mapNotNull { index[it.id] }) {
-            val norm = norm(at)
-            for (i in mean.indices) mean[i] += bytes[start + at * dim + i] / norm
-        }
-        if (mean.all { it == 0f }) return emptyList()
+        val mean = direction(seeds) ?: return emptyList()
         val known = seeds.mapTo(HashSet()) { it.searchKey }
         return from.mapNotNull { t -> index[t.id]?.takeIf { t.searchKey !in known }?.let { t to closeness(mean, it) } }
             .sortedByDescending { it.second }.map { it.first }.distinctBy { it.searchKey }
+    }
+
+    /** The same for groups of tracks, albums or artists: [from], the ones that sound most like the [seeds] first. */
+    fun <T> closestGroups(seeds: List<Track>, from: List<T>, tracks: (T) -> List<Track>): List<T> {
+        val mean = direction(seeds) ?: return emptyList()
+        return from.mapNotNull { g -> direction(tracks(g))?.let { v -> g to v.indices.sumOf { (v[it] * mean[it]).toDouble() } } }
+            .sortedByDescending { it.second }.map { it.first }
+    }
+
+    /** Where the [tracks] point together, a vector of length 1, each track counting the same; null when none was analyzed. */
+    private fun direction(tracks: List<Track>): FloatArray? {
+        val sum = FloatArray(dim)
+        for (at in tracks.mapNotNull { index[it.id] }) {
+            val norm = norm(at)
+            for (i in sum.indices) sum[i] += bytes[start + at * dim + i] / norm
+        }
+        val length = sqrt(sum.fold(0f) { s, x -> s + x * x })
+        return if (length == 0f) null else FloatArray(dim) { sum[it] / length }
     }
 
     private fun closeness(v: FloatArray, at: Int): Float {
@@ -47,7 +60,9 @@ class Sound(private val bytes: ByteArray) {
 }
 
 /** The first [n] tracks of each artist, in the same order. */
-fun List<Track>.perArtist(n: Int): List<Track> {
+fun List<Track>.perArtist(n: Int): List<Track> = perArtist(n) { it.album.artist }
+
+fun <T> List<T>.perArtist(n: Int, artist: (T) -> String): List<T> {
     val taken = HashMap<String, Int>()
-    return filter { taken.merge(it.album.artist.lowercase(), 1, Int::plus)!! <= n }
+    return filter { taken.merge(artist(it).lowercase(), 1, Int::plus)!! <= n }
 }

@@ -219,3 +219,41 @@ fun SimilarScreen(ui: Ui, cat: Catalog, track: Track) {
         itemsIndexed(all, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(all, i, name = name) }) }
     }
 }
+
+/** Albums of other artists that sound like [album]. */
+@UnstableApi
+@Composable
+fun SimilarAlbumsScreen(ui: Ui, cat: Catalog, album: Album) {
+    val similar by produceState<List<Album>?>(null, cat, album) {
+        val sound = ui.app.sound()
+        value = withContext(Dispatchers.Default) {
+            // The album as in the whole catalog: the one it was opened from may have only the liked tracks.
+            val seeds = (cat.albums.find { it.id == album.id } ?: album).tracks
+            sound?.closestGroups(seeds, cat.albums.filter { !it.artist.equals(album.artist, ignoreCase = true) }) { it.tracks }
+                ?.perArtist(2) { it.artist }?.take(30).orEmpty()
+        }
+    }
+    val found = similar ?: return
+    if (found.isEmpty()) return Placeholder("This album hasn't been analyzed yet")
+    AlbumGrid(ui, found, "", header = { ScreenTitle("Similar to ${album.title}", modifier = Modifier) })
+}
+
+/** Artists whose tracks together sound like those of [name]. */
+@UnstableApi
+@Composable
+fun SimilarArtistsScreen(ui: Ui, cat: Catalog, name: String) {
+    val similar by produceState<List<Pair<String, List<Album>>>?>(null, cat, name) {
+        val sound = ui.app.sound()
+        value = withContext(Dispatchers.Default) {
+            val (own, others) = cat.artists.partition { it.first.equals(name, ignoreCase = true) }
+            fun tracks(albums: List<Album>) = albums.flatMap { it.tracks }
+            sound?.closestGroups(own.flatMap { tracks(it.second) }, others) { tracks(it.second) }?.take(30).orEmpty()
+        }
+    }
+    val found = similar ?: return
+    if (found.isEmpty()) return Placeholder("This artist hasn't been analyzed yet")
+    LazyColumn(contentPadding = listPadding()) {
+        item { ScreenTitle("Similar to $name") }
+        items(found, key = { it.first }) { (artist, albums) -> ArtistRow(ui, artist, albums) }
+    }
+}
