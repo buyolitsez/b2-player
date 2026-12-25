@@ -1,6 +1,5 @@
 package dev.buyolitsez.b2player
 
-import kotlin.math.exp
 import kotlin.random.Random
 
 /** What the Discover section offers from the library: whole lists, each in the order to show it. */
@@ -66,31 +65,47 @@ fun soundsLike(cat: Catalog, plays: List<Play>, sound: Sound, now: Long, day: Lo
 }
 
 /**
- * Albums never played or rated, by artists without an album rated 8 and up, that sound like what was rated high: the 50
- * with the best guess at their rating, in another order each [day]. The guess is the rating of the 20 rated albums that
- * sound closest, closer ones counting more. Checked on the ratings themselves, see docs/PERF.md.
+ * Albums never played or rated, by artists without an album rated 8 and up: the 50 with the best guess at their rating,
+ * in another order each [day]. The guess is learned anew each time from the rated albums and how they sound, without
+ * [NOT_LEARNED]. Checked on the ratings themselves, see docs/PERF.md.
  */
 fun mightLike(cat: Catalog, plays: List<Play>, rating: (Album) -> Double?, sound: Sound, day: Long): List<Album> {
-    class Rated(val album: Album, val rating: Double, val sound: FloatArray)
-    val rated = cat.albums.mapNotNull { a -> rating(a)?.let { r -> sound.direction(a.tracks)?.let { Rated(a, r, it) } } }
-    val good = rated.filter { it.rating >= 8 }
-    if (good.isEmpty()) return emptyList()
-    val goodArtists = good.mapTo(HashSet()) { it.album.artist.lowercase() }
-    val average = rated.sumOf { it.rating } / rated.size
+    val rated = cat.albums.mapNotNull { a -> rating(a)?.let { a to it } }
+    val (sounds, ratings) = rated.filter { (a) -> !a.dir.startsWith(NOT_LEARNED) }
+        .mapNotNull { (a, r) -> sound.direction(a.tracks)?.let { it to r } }.unzip()
+    if (ratings.isEmpty()) return emptyList()
+    val guess = learn(sounds, ratings)
+    val average = ratings.average()
+    val goodArtists = rated.filter { it.second >= 8 }.mapTo(HashSet()) { it.first.artist.lowercase() }
     val played = plays.mapNotNullTo(HashSet()) { cat.byId[it.trackId]?.album }
+    return cat.albums.filter { it !in played && rating(it) == null && it.artist.lowercase() !in goodArtists && it.duration >= 20 * 60 }
+        .mapNotNull { a -> sound.direction(a.tracks)?.let { a to guess(it) } }
+        .filter { it.second > average }.sortedByDescending { it.second }.map { it.first }
+        // Three from a folder like "jazz/<artist>", where the artist comes under many names, and ten from "jazz":
+        // otherwise classical, most of what is unheard, fills the list.
+        .perArtist(1) { it.artist }.perArtist(3) { it.dir.split('/').take(2).joinToString("/") }
+        .perArtist(10) { it.dir.substringBefore('/') }.take(50).shuffled(Random(day))
+}
 
-    class Guess(val album: Album, val rating: Double, val like: Rated)
-    val guesses = cat.albums.filter {
-        it !in played && rating(it) == null && it.artist.lowercase() !in goodArtists && it.duration >= 20 * 60
-    }.mapNotNull { a ->
-        val v = sound.direction(a.tracks) ?: return@mapNotNull null
-        val closest = rated.map { r -> r to v.indices.sumOf { (v[it] * r.sound[it]).toDouble() } }.sortedByDescending { it.second }
-        val near = closest.take(20).map { (r, c) -> r.rating to exp(c / 0.1) }
-        Guess(a, near.sumOf { it.first * it.second } / near.sumOf { it.second }, closest.first { it.first.rating >= 8 }.first)
+/** Russian rock got its 10s for what it meant long ago, not for how it sounds. */
+private const val NOT_LEARNED = "russian_rock/"
+
+/** Ridge regression: a weight for each number of [x] that brings their weighted sum closest to [y]. */
+private fun learn(x: List<FloatArray>, y: List<Double>): (FloatArray) -> Double {
+    val n = x[0].size
+    val meanX = DoubleArray(n) { i -> x.sumOf { it[i].toDouble() } / x.size }
+    val meanY = y.average()
+    // Each row is an equation for the weights, its right side last. The 3 holds the weights back, so chance counts less.
+    val rows = Array(n) { i -> DoubleArray(n + 1) { j -> if (i == j) 3.0 else 0.0 } }
+    x.forEachIndexed { k, v ->
+        val d = DoubleArray(n + 1) { if (it < n) v[it] - meanX[it] else y[k] - meanY }
+        for (i in 0 until n) for (j in 0..n) rows[i][j] += d[i] * d[j]
     }
-    // Two for each artist they sound like: otherwise one scene rated 10 fills the list.
-    return guesses.filter { it.rating > average }.sortedByDescending { it.rating }
-        .perArtist(1) { it.album.artist }.perArtist(2) { it.like.album.artist }.take(50).map { it.album }.shuffled(Random(day))
+    for (i in 0 until n) for (r in 0 until n) if (r != i) {
+        val f = rows[r][i] / rows[i][i]
+        for (j in i..n) rows[r][j] -= f * rows[i][j]
+    }
+    return { v -> meanY + (0 until n).sumOf { (v[it] - meanX[it]) * rows[it][n] / rows[it][it] } }
 }
 
 private const val DAY_MS = 86_400_000L
