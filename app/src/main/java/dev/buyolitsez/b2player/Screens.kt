@@ -71,7 +71,7 @@ fun AlbumsTab(ui: Ui, cat: Catalog) {
     val picked = ui.prefs.albumGroups
     val shown = rememberInBackground(cat, sort, ui.prefs.recentDays.value, picked.value, ui.version) { shownAlbums(ui, cat.albums) }
     AlbumGrid(ui, shown.list, whyEmpty(ui, empty = noAlbums(sort)), header = {
-        AlbumSortRow(ui, cat.albums, shown, sort, { ui.prefs.albumSort.set(it.name) }, ui.albumGroups) { picked.set(it.joinToString("|")) }
+        AlbumSortRow(ui, cat.albums, shown, sort, { ui.prefs.albumSort.set(it.name) }, ui.albumGroups, inLibrary = true) { picked.set(it.joinToString("|")) }
     }, label = { albumLabel(ui, sort, it) })
 }
 
@@ -81,11 +81,15 @@ private fun noAlbums(sort: AlbumSort) = when (sort) {
     else -> "No albums yet"
 }
 
-/** Above a grid of albums: the sort order, the period of "Recently added" or "Recently liked", grid or list, and the groups to pick from. */
+/**
+ * Above a grid of albums: the sort order, the period of "Recently added" or "Recently liked", and the groups to pick from.
+ * With [inLibrary] also the number of albums and grid or list, which other screens have in their title and top bar.
+ */
 @UnstableApi
 @Composable
 private fun AlbumSortRow(
-    ui: Ui, all: List<Album>, shown: Shown<Album>, sort: AlbumSort, onSort: (AlbumSort) -> Unit, picked: Set<String>, onPick: (Set<String>) -> Unit,
+    ui: Ui, all: List<Album>, shown: Shown<Album>, sort: AlbumSort, onSort: (AlbumSort) -> Unit, picked: Set<String>, inLibrary: Boolean,
+    onPick: (Set<String>) -> Unit,
 ) = Column(Modifier.padding(bottom = 2.dp)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SortButton(sort.title, AlbumSort.entries.map { it.title }) { i ->
@@ -94,13 +98,13 @@ private fun AlbumSortRow(
             if (s == AlbumSort.Random) ui.reshuffle()
         }
         Spacer(Modifier.weight(1f))
-        Text(plural(shown.list.size, "album"), style = MaterialTheme.typography.bodySmall, color = Muted)
+        if (inLibrary) Text(plural(shown.list.size, "album"), style = MaterialTheme.typography.bodySmall, color = Muted)
         if (sort == AlbumSort.Recent || sort == AlbumSort.Liked) PeriodButton(ui, sort.title, "album") {
             sortAlbums(ui, all, sort, days = 0).map { a ->
                 Dated(a.cover, a.title, a.artist, if (sort == AlbumSort.Recent) a.added * 1000 else a.tracks.maxOf { ui.likeOrder(it) })
             }
         }
-        SmallIcon(if (ui.prefs.albumGrid.value) Icons.Default.ViewList else Icons.Default.GridView, size = 18.dp) {
+        if (inLibrary) SmallIcon(if (ui.prefs.albumGrid.value) Icons.Default.ViewList else Icons.Default.GridView, size = 18.dp) {
             ui.prefs.albumGrid.set(!ui.prefs.albumGrid.value)
         }
     }
@@ -491,9 +495,9 @@ fun GenreScreen(ui: Ui, cat: Catalog, genre: String) {
         FilterField(ui, q) { q = it }
         AlbumGrid(ui, shown, whyEmpty(ui, q, if (albums.isEmpty()) "No albums here" else noAlbums(sort)), header = {
             Column {
-                ScreenTitle(name.ifEmpty { NO_GENRE }, null, Modifier)
+                ScreenTitle(name.ifEmpty { NO_GENRE }, plural(sorted.list.size, "album"), Modifier)
                 PlayButtons(ui, "genre:$name", name.ifEmpty { NO_GENRE }, tracks, count = true)
-                AlbumSortRow(ui, albums, sorted, sort, { sort = it }, picked) { picked = it }
+                if (albums.size > 1) AlbumSortRow(ui, albums, sorted, sort, { sort = it }, picked, inLibrary = false) { picked = it }
             }
         }, label = { albumLabel(ui, sort, it) })
     }
