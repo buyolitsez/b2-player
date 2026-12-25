@@ -1,5 +1,9 @@
 package dev.buyolitsez.b2player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -23,13 +27,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.focus.FocusRequester
@@ -47,6 +54,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
@@ -300,52 +308,84 @@ fun PeriodButton(ui: Ui, title: String, noun: String, items: () -> List<Dated>) 
 private fun PeriodSheet(ui: Ui, title: String, noun: String, items: () -> List<Dated>, close: () -> Unit) {
     // Taken once, so a sync of likes doesn't move the list under the finger.
     val all by produceState<List<Dated>?>(null) { value = withContext(Dispatchers.Default) { items() } }
-    var days by remember { mutableIntStateOf(ui.prefs.recentDays.value) }
-    fun pick(d: Int) { days = d; ui.prefs.recentDays.set(d) }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color(0xFF1A1A1A)) {
-        Column(Modifier.fillMaxHeight(0.85f)) {
-            val list = all ?: return@Column
-            // A stop for each day that has something, so every step of the slider adds or removes; the last one is "All time".
-            val stops = remember(list) { list.map { it.days }.filter { it > 0 }.distinct() + 0 }
-            val cut = remember(list, days) { if (days == 0) list.size else list.indexOfFirst { it.days == 0 || it.days > days }.let { if (it < 0) list.size else it } }
-            val state = rememberLazyListState()
-            LaunchedEffect(cut) {
-                val height = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
-                state.scrollToItem(cut.coerceAtMost((list.size - 1).coerceAtLeast(0)), -height * 3 / 5)
-            }
-            Text(title, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state) {
-                itemsIndexed(list) { i, d ->
-                    if (i == cut) HorizontalDivider(color = MaterialTheme.colorScheme.primary)
-                    Row(
-                        Modifier.fillMaxWidth().clickable { pick(d.days) }.alpha(if (i < cut) 1f else 0.35f).padding(horizontal = 20.dp).height(56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Cover(ui, d.cover, 40.dp)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(d.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                            Text(d.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
-                        }
-                        Text(d.date?.let(::shortDate) ?: "No date", style = MaterialTheme.typography.bodySmall, color = Muted)
-                    }
+        Column(Modifier.fillMaxHeight(0.85f)) { all?.let { PeriodPicker(ui, title, noun, it) } }
+    }
+}
+
+@UnstableApi
+@Composable
+private fun ColumnScope.PeriodPicker(ui: Ui, title: String, noun: String, list: List<Dated>) {
+    // A stop for each day that has something, so every step of the slider adds or removes; the last one is "All time".
+    val stops = remember { list.map { it.days }.filter { it > 0 }.distinct() + 0 }
+    fun stopOf(days: Int) = if (days == 0) stops.lastIndex else stops.indexOfLast { it in 1..days }
+    fun cutOf(days: Int) = if (days == 0) list.size else list.indexOfFirst { it.days == 0 || it.days > days }.let { if (it < 0) list.size else it }
+    val scope = rememberCoroutineScope()
+    var days by remember { mutableIntStateOf(ui.prefs.recentDays.value) }
+    val cut = remember(days) { cutOf(days) }
+    // The thumb follows the finger between the stops, and the edge of the period, in rows, glides after it to the nearest one.
+    val thumb = remember { Animatable(stopOf(days).coerceAtLeast(0).toFloat()) }
+    val edge = remember { Animatable(cut.toFloat()) }
+    LaunchedEffect(cut) { edge.animateTo(cut.toFloat(), spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.01f)) }
+    val pick = remember { { d: Int ->
+        days = d; ui.prefs.recentDays.set(d)
+        scope.launch { thumb.animateTo(stopOf(d).coerceAtLeast(0).toFloat()) }
+        Unit
+    } }
+    Text(title, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
+    DatedList(ui, list, edge, pick, Modifier.weight(1f))
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (days > 1) "Last $days days" else periodLabel(days), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(plural(cut, noun) + if (days > 1) " · since ${shortDate(LocalDate.now().minusDays(days - 1L))}" else "",
+                style = MaterialTheme.typography.bodyMedium, color = Muted)
+        }
+        if (stops.size > 1) PeriodSlider(thumb, stops.lastIndex, { scope.launch { thumb.snapTo(it) }; days = stops[it.roundToInt()] }) { pick(days) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(7 to "Week", 30 to "Month", 365 to "Year", 0 to "All time").forEach { (d, s) -> Pill(s, active = days == d) { pick(d) } }
+        }
+    }
+}
+
+/** On its own, so that a move of the thumb recomposes nothing else. */
+@Composable
+private fun PeriodSlider(thumb: Animatable<Float, AnimationVector1D>, last: Int, onChange: (Float) -> Unit, onFinished: () -> Unit) = Slider(
+    thumb.value, onChange,
+    // The thumb at "All time" is close to the edge, where a drag would go back instead.
+    Modifier.systemGestureExclusion(), valueRange = 0f..last.toFloat(), onValueChangeFinished = onFinished,
+)
+
+/** [list] scrolled so that the [edge] of the period stays in view. The edge is read only while scrolling and drawing: its move recomposes no rows. */
+@UnstableApi
+@Composable
+private fun DatedList(ui: Ui, list: List<Dated>, edge: Animatable<Float, AnimationVector1D>, pick: (Int) -> Unit, modifier: Modifier) {
+    val state = rememberLazyListState((edge.value.toInt() - 6).coerceAtLeast(0))
+    val row = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val line = MaterialTheme.colorScheme.primary
+    LaunchedEffect(state) {
+        val height = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
+        snapshotFlow { (edge.value * row - height * 0.6f).roundToInt().coerceAtLeast(0) }.collect { state.scrollToItem(it / row, it % row) }
+    }
+    LazyColumn(
+        modifier.fillMaxWidth().drawWithContent {
+            drawContent()
+            val y = (edge.value - state.firstVisibleItemIndex) * row - state.firstVisibleItemScrollOffset
+            if (edge.value < list.size && y in 0f..size.height) drawLine(line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+        },
+        state,
+    ) {
+        itemsIndexed(list) { i, d ->
+            Row(
+                Modifier.fillMaxWidth().clickable { pick(d.days) }.graphicsLayer { alpha = 0.35f + 0.65f * (edge.value - i).coerceIn(0f, 1f) }
+                    .padding(horizontal = 20.dp).height(56.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Cover(ui, d.cover, 40.dp)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(d.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                    Text(d.subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
-            }
-            Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (days > 1) "Last $days days" else periodLabel(days), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    Text(plural(cut, noun) + if (days > 1) " · since ${shortDate(LocalDate.now().minusDays(days - 1L))}" else "",
-                        style = MaterialTheme.typography.bodyMedium, color = Muted)
-                }
-                if (stops.size > 1) Slider(
-                    (if (days == 0) stops.lastIndex else stops.indexOfLast { it in 1..days }.coerceAtLeast(0)).toFloat(),
-                    { days = stops[it.roundToInt()] },
-                    // The thumb at "All time" is close to the edge, where a drag would go back instead.
-                    Modifier.systemGestureExclusion(), valueRange = 0f..stops.lastIndex.toFloat(),
-                    onValueChangeFinished = { ui.prefs.recentDays.set(days) },
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(7 to "Week", 30 to "Month", 365 to "Year", 0 to "All time").forEach { (d, s) -> Pill(s, active = days == d) { pick(d) } }
-                }
+                Text(d.date?.let(::shortDate) ?: "No date", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         }
     }
