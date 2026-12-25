@@ -118,6 +118,7 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
 - Similar tracks, in a track's menu, and "Continue with similar tracks" at the end of the queue: tracks that sound alike,
   found on the phone (`Sound` in `core/`) with `sound.bin` from the bucket, no Claude key needed. `tools/publish-sound.sh` makes
   the file on a computer with torch and onnxruntime from whole tracks and adds new albums to it; without it both are hidden.
+  "Similar albums" and "Similar artists", in the ⋯ menu of an album and an artist, compare the mean of all their tracks.
 - Offline: "Offline" on an album or "Download" in Liked downloads whole files (WorkManager).
 - Likes live in the bucket in `state/likes.json` as differences from the catalog's flags (`added`/`removed`).
   Every tap on the heart is uploaded right away; on start the app pulls the file from the bucket unless the
