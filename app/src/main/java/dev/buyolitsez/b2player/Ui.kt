@@ -65,6 +65,8 @@ sealed interface Screen {
     data object ObsessionsView : Screen
     data class DiscoverView(val pick: Pick) : Screen
     data class SimilarView(val track: Track) : Screen
+    data class SimilarAlbumsView(val album: Album) : Screen
+    data class SimilarArtistsView(val name: String) : Screen
     data object Downloads : Screen
     data object EqualizerView : Screen
     data object Settings : Screen

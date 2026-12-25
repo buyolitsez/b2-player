@@ -16,4 +16,14 @@ class SoundTest {
         val found = sound.closest(listOf(seed), listOf(track("b.flac"), track("c.flac"), track("unknown.mp3"), seed, cue))
         assertEquals(listOf("cue.flac#61.5", "c.flac", "b.flac"), found.map { it.id })
     }
+
+    /** A varied album that points the same way comes before an even one that is a little off. */
+    @Test fun groupsByDirectionNotEvenness() {
+        val head = """{"dim": 2, "ids": ["seed", "up", "down", "off"]}""" + "\n"
+        val sound = Sound(head.toByteArray() + byteArrayOf(127, 0, 100, 100, 100, -100, 120, 40))
+        val even = listOf(track("off"))
+        val varied = listOf(track("up"), track("down"))
+        val found = sound.closestGroups(listOf(track("seed")), listOf(even, listOf(track("unknown")), varied)) { it }
+        assertEquals(listOf(varied, even), found)
+    }
 }
