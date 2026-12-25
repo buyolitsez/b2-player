@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -159,10 +160,10 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
         SettingsGroup("Storage") {
         var cacheGb by remember { mutableFloatStateOf(p.cacheGb.value.toFloat()) }
         Column(Modifier.fillMaxWidth().background(Gray1).padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text("Stream cache: ${cacheGb.toInt()} GB")
+            Text("Stream cache: ${cacheGb.roundToInt()} GB")
             Text("Used ${sizes?.let { formatSize(it.cacheBytes) } ?: "…"}. A new size applies after the app restarts",
                 style = MaterialTheme.typography.bodySmall, color = Muted)
-            Slider(cacheGb, { cacheGb = it }, valueRange = 1f..50f, steps = 48, onValueChangeFinished = { p.cacheGb.set(cacheGb.toInt()) })
+            Slider(cacheGb, { cacheGb = it }, valueRange = 1f..50f, onValueChangeFinished = { p.cacheGb.set(cacheGb.roundToInt()) })
         }
         SettingAction("Clear stream cache", "Downloads are kept") { ui.library.clearCache(); ui.version++ }
         }

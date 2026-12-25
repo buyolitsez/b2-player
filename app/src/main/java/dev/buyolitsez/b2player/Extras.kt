@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.Dispatchers
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -152,8 +153,9 @@ fun EqualizerScreen(ui: Ui) {
             val level = fx.levels.getOrElse(i) { 0 }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (hz >= 1000) "${hz / 1000} kHz" else "$hz Hz", Modifier.width(64.dp), style = MaterialTheme.typography.bodySmall)
+                // Steps of 0.5 dB, so that 0 is easy to hit.
                 Slider(
-                    level.toFloat(), { fx.setLevel(i, it.toInt()) }, Modifier.weight(1f),
+                    level.toFloat(), { fx.setLevel(i, (it / 50).roundToInt() * 50) }, Modifier.weight(1f),
                     valueRange = fx.range.first.toFloat()..fx.range.last.toFloat(), enabled = fx.enabled,
                 )
                 Text("%+.1f dB".format(level / 100f), Modifier.width(64.dp), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall, color = Muted)
