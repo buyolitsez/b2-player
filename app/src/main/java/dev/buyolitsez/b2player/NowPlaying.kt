@@ -30,15 +30,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -46,9 +50,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
-import sh.calvin.reorderable.rememberScroller
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -370,15 +371,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     val keys = stableKeys(ids)
     val indexOf = remember(keys) { keys.withIndex().associate { (i, k) -> k to i } }
     val listState = rememberLazyListState()
-    // The library scrolls when the middle of the dragged row is within 48dp of an edge, so picking up the row at
-    // the edge scrolled the list at once and moved the row past its neighbour, and it scrolled up to a few screens
-    // a second. Here the list scrolls only once the row is pushed into the edge, at most about a dozen rows a second.
-    val reorder = rememberReorderableLazyListState(listState, scrollThreshold = 16.dp,
-        scroller = rememberScroller(listState, with(LocalDensity.current) { 150.dp.toPx() })) { from, to ->
-        val a = indexOf[from.key] ?: return@rememberReorderableLazyListState
-        val b = indexOf[to.key] ?: return@rememberReorderableLazyListState
-        ui.moveInQueue(a, b)
-    }
+    val dragging = rememberQueueDrag(listState, ids) { from, to -> if (ui.queueIds == ids) ui.moveInQueue(from, to) }
+    val haptic = LocalHapticFeedback.current
     val at = ui.currentIndex.coerceAtLeast(0)
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
     val scope = rememberCoroutineScope()
@@ -395,6 +389,14 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     // Recently played is at the top of the list, above what played.
     LaunchedEffect(showRecent) { if (showRecent) { ui.loadRecent(); listState.animateScrollToItem(0) } }
     val drag = fq.isEmpty()
+    val row = @Composable { i: Int, t: Track ->
+        Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
+            // Letting go of a row that was picked up but not moved is not a tap.
+            TrackRow(ui, t, showCover = true, onClick = { if (dragging.from < 0) ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
+                dragHandle = if (drag) ({ DragHandle(Modifier.dragQueueRow(dragging, i, keys[i])) }) else null,
+                dragModifier = if (drag) Modifier.longPressDragQueueRow(dragging, i, keys[i]) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } else Modifier)
+        }
+    }
     // Scrolled to the end with the radio on: it adds the next tracks unless plenty are still to play.
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress && !listState.canScrollForward }.collect { if (it) ui.assistant.moreRadio(RADIO_SCROLL_AHEAD) }
@@ -432,24 +434,22 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                 LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 40.dp)) {
                     if (showRecent) recentItems(ui, cat) { showRecent = false }
                     if (ids.isEmpty()) item { Text("The queue is empty. Play an album or a track.", Modifier.padding(20.dp), color = Muted) }
-                    items(rows, key = { keys[it] }) { i ->
+                    items(rows.size, key = { keys[rows[dragging.rowAt(it)]] }) { place ->
+                        val i = rows[dragging.rowAt(place)]
                         val t = tracks[i] ?: return@items
-                        ReorderableItem(reorder, key = keys[i], enabled = drag) {
-                            Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
-                                TrackRow(ui, t, showCover = true, onClick = { ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
-                                    dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
-                                    dragModifier = if (drag) longPressDrag() else Modifier)
-                            }
-                        }
+                        Box(if (i == dragging.from) Modifier.alpha(0f) else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) { row(i, t) }
                     }
                     if (ids.isNotEmpty() && fq.isEmpty()) item(key = "radio") { QueueContinue(ui) }
                 }
-                // Scrolled away from the playing track: the way back to it.
+                tracks.getOrNull(dragging.from)?.let { t ->
+                    Box(Modifier.offset { IntOffset(0, dragging.top.roundToInt()) }.shadow(8.dp).background(Gray2)) { row(dragging.from, t) }
+                }
+                // Scrolled away from the playing track: the way back to it. Hidden while a row is dragged, or it would cover that row.
                 val below by remember(keys, at) { derivedStateOf {
                     val shown = listState.layoutInfo.visibleItemsInfo.mapNotNull { indexOf[it.key] }
                     if (shown.isEmpty() || at in shown) null else at > shown.last()
                 } }
-                if (drag) below?.let { down ->
+                if (drag && dragging.from < 0) below?.let { down ->
                     Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(8.dp, CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) {
                         Pill("Now playing", if (down) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward) {
                             scope.launch { listState.scrollToItem(at + if (showRecent) ui.recentShown.size.coerceAtLeast(1) else 0) }

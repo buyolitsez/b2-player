@@ -382,7 +382,7 @@ class Library(private val context: Context, private val cache: Cache, private va
     private var savedIds: List<String>? = null
 
     /** Ids of the queue before the queue filter, see [Ui.setQueueFilter]. */
-    /** Read on every queue edit (each drag step too), so it is kept in memory, and saved in its own prefs file. */
+    /** Read on every queue edit, so it is kept in memory, and saved in its own prefs file. */
     var queueSource: List<String>
         get() = source ?: sourcePrefs.getString("ids", null).orEmpty().split('\n').filter { it.isNotEmpty() }.also { source = it }
         set(ids) { if (ids != source) { source = ids; sourcePrefs.edit().putString("ids", ids.joinToString("\n")).apply() } }
