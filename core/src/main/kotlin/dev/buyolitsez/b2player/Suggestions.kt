@@ -81,8 +81,10 @@ fun mightLike(cat: Catalog, plays: List<Play>, rating: (Album) -> Double?, sound
     return cat.albums.filter { it !in played && rating(it) == null && it.artist.lowercase() !in goodArtists && it.duration >= 20 * 60 }
         .mapNotNull { a -> sound.direction(a.tracks)?.let { a to guess(it) } }
         .filter { it.second > average }.sortedByDescending { it.second }.map { it.first }
-        // Ten from a top folder: otherwise classical, most of what is unheard, fills the list.
-        .perArtist(1) { it.artist }.perArtist(10) { it.dir.substringBefore('/') }.take(50).shuffled(Random(day))
+        // Three from a folder like "jazz/<artist>", where the artist comes under many names, and ten from "jazz":
+        // otherwise classical, most of what is unheard, fills the list.
+        .perArtist(1) { it.artist }.perArtist(3) { it.dir.split('/').take(2).joinToString("/") }
+        .perArtist(10) { it.dir.substringBefore('/') }.take(50).shuffled(Random(day))
 }
 
 /** Russian rock got its 10s for what it meant long ago, not for how it sounds. */
