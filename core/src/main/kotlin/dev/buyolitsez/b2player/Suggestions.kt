@@ -1,5 +1,6 @@
 package dev.buyolitsez.b2player
 
+import kotlin.math.exp
 import kotlin.random.Random
 
 /** What the Discover section offers from the library: whole lists, each in the order to show it. */
@@ -62,6 +63,34 @@ fun soundsLike(cat: Catalog, plays: List<Play>, sound: Sound, now: Long, day: Lo
     return top.shuffled(Random(day)).firstNotNullOfOrNull { a ->
         sound.closest(a.tracks, from.filter { it.album != a }).perArtist(2).take(50).takeIf { it.isNotEmpty() }?.let { a to it }
     }
+}
+
+/**
+ * Albums never played or rated, by artists without an album rated 8 and up, that sound like what was rated high: the 50
+ * with the best guess at their rating, in another order each [day]. The guess is the rating of the 20 rated albums that
+ * sound closest, closer ones counting more. Checked on the ratings themselves, see docs/PERF.md.
+ */
+fun mightLike(cat: Catalog, plays: List<Play>, rating: (Album) -> Double?, sound: Sound, day: Long): List<Album> {
+    class Rated(val album: Album, val rating: Double, val sound: FloatArray)
+    val rated = cat.albums.mapNotNull { a -> rating(a)?.let { r -> sound.direction(a.tracks)?.let { Rated(a, r, it) } } }
+    val good = rated.filter { it.rating >= 8 }
+    if (good.isEmpty()) return emptyList()
+    val goodArtists = good.mapTo(HashSet()) { it.album.artist.lowercase() }
+    val average = rated.sumOf { it.rating } / rated.size
+    val played = plays.mapNotNullTo(HashSet()) { cat.byId[it.trackId]?.album }
+
+    class Guess(val album: Album, val rating: Double, val like: Rated)
+    val guesses = cat.albums.filter {
+        it !in played && rating(it) == null && it.artist.lowercase() !in goodArtists && it.duration >= 20 * 60
+    }.mapNotNull { a ->
+        val v = sound.direction(a.tracks) ?: return@mapNotNull null
+        val closest = rated.map { r -> r to v.indices.sumOf { (v[it] * r.sound[it]).toDouble() } }.sortedByDescending { it.second }
+        val near = closest.take(20).map { (r, c) -> r.rating to exp(c / 0.1) }
+        Guess(a, near.sumOf { it.first * it.second } / near.sumOf { it.second }, closest.first { it.first.rating >= 8 }.first)
+    }
+    // Two for each artist they sound like: otherwise one scene rated 10 fills the list.
+    return guesses.filter { it.rating > average }.sortedByDescending { it.rating }
+        .perArtist(1) { it.album.artist }.perArtist(2) { it.like.album.artist }.take(50).map { it.album }.shuffled(Random(day))
 }
 
 private const val DAY_MS = 86_400_000L

@@ -46,6 +46,7 @@ import java.util.Locale
 enum class Pick(val title: String) {
     Fresh("New, not played yet"),
     Started("Started, not finished"),
+    MightLike("Albums you might like"),
     Loved("Rated 8 and up, not played lately"),
     Unheard("Unheard, by artists you rated high"),
     Others("Unheard, by other artists"),
@@ -53,9 +54,10 @@ enum class Pick(val title: String) {
     Similar("Sounds like"),
 }
 
-private fun Suggestions.albums(p: Pick) = when (p) {
+private fun Suggestions.albums(p: Pick, bySound: SoundPicks?) = when (p) {
     Pick.Fresh -> fresh
     Pick.Started -> started
+    Pick.MightLike -> bySound?.mightLike.orEmpty()
     Pick.Loved -> loved
     Pick.Unheard -> unheard
     Pick.Others -> others
@@ -78,21 +80,27 @@ private fun suggestions(ui: Ui, cat: Catalog): Suggestions? {
     }.value
 }
 
-/** [soundsLike] on its own, so the other lists don't wait for sound.bin. It stays as it is while the app runs that day. */
+/** The lists of Discover that need sound.bin: [soundsLike] and [mightLike]. */
+class SoundPicks(val similar: Pair<Album, List<Track>>?, val mightLike: List<Album>)
+
+/** [SoundPicks] on their own, so the other lists don't wait for sound.bin. They stay as they are while the app runs that day. */
 @UnstableApi
 @Composable
-private fun similarPick(ui: Ui, cat: Catalog): Pair<Album, List<Track>>? {
+private fun soundPicks(ui: Ui, cat: Catalog): SoundPicks? {
     val day = LocalDate.now().toEpochDay()
-    return produceState(ui.similarPick?.second, cat, day) {
-        if (ui.similarPick?.first != cat to day) {
+    return produceState(ui.soundPicks?.second, cat, day) {
+        if (ui.soundPicks?.first != cat to day) {
             val sound = ui.app.sound()
             // Without sound.bin, which may still be on its way, the next opening tries again.
             if (sound != null) {
-                val pick = withContext(Dispatchers.Default) { soundsLike(cat, ui.app.history.all(), sound, System.currentTimeMillis(), day) }
-                ui.similarPick = (cat to day) to pick
+                val picks = withContext(Dispatchers.Default) {
+                    val plays = ui.app.history.all()
+                    SoundPicks(soundsLike(cat, plays, sound, System.currentTimeMillis(), day), mightLike(cat, plays, { ui.app.ratings.get(it.id) }, sound, day))
+                }
+                ui.soundPicks = (cat to day) to picks
             }
         }
-        value = ui.similarPick?.second
+        value = ui.soundPicks?.second
     }.value
 }
 
@@ -101,11 +109,12 @@ private fun similarPick(ui: Ui, cat: Catalog): Pair<Album, List<Track>>? {
 @Composable
 fun DiscoverTab(ui: Ui, cat: Catalog) {
     val s = suggestions(ui, cat) ?: return
-    val similar = similarPick(ui, cat)
+    val bySound = soundPicks(ui, cat)
+    val similar = bySound?.similar
     LazyColumn(contentPadding = listPadding()) {
-        if (Pick.entries.all { s.albums(it).isEmpty() } && s.likes.isEmpty() && similar == null) item { Note("Nothing to suggest today") }
+        if (Pick.entries.all { s.albums(it, bySound).isEmpty() } && s.likes.isEmpty() && similar == null) item { Note("Nothing to suggest today") }
         Pick.entries.forEach { p ->
-            val albums = s.albums(p)
+            val albums = s.albums(p, bySound)
             if (albums.isNotEmpty()) item(key = p) { AlbumsRow(ui, p, albums) }
         }
         tracks(ui, Pick.Likes, Pick.Likes.title, LIKES, s.likes)
@@ -118,13 +127,14 @@ fun DiscoverTab(ui: Ui, cat: Catalog) {
 @Composable
 fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
     val s = suggestions(ui, cat) ?: return
+    val bySound = soundPicks(ui, cat)
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
     val nothing = if (q.isBlank()) "Nothing here today" else "Nothing found for “${q.trim()}”"
     Column {
         FilterField(ui, q) { q = it }
         if (pick == Pick.Likes || pick == Pick.Similar) {
-            val similar = similarPick(ui, cat)
+            val similar = bySound?.similar
             val title = if (pick == Pick.Likes) pick.title else "${pick.title} ${similar?.first?.title.orEmpty()}"
             val name = if (pick == Pick.Likes) LIKES else title
             val all = if (pick == Pick.Likes) s.likes else similar?.second.orEmpty()
@@ -139,7 +149,7 @@ fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
                 itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }) }
             }
         } else {
-            val albums = s.albums(pick)
+            val albums = s.albums(pick, bySound)
             val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
             val tracks = remember(shown) { shown.flatMap { it.tracks } }
             AlbumGrid(ui, shown, nothing, header = {

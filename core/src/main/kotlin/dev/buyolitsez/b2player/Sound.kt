@@ -36,7 +36,7 @@ class Sound(private val bytes: ByteArray) {
     }
 
     /** Where the [tracks] point together, a vector of length 1, each track counting the same; null when none was analyzed. */
-    private fun direction(tracks: List<Track>): FloatArray? {
+    fun direction(tracks: List<Track>): FloatArray? {
         val sum = FloatArray(dim)
         for (at in tracks.mapNotNull { index[it.id] }) {
             val norm = norm(at)
