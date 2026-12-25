@@ -174,7 +174,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra(OPEN_NOW_PLAYING, false)) ui.nowOpen = true
         if (intent.getBooleanExtra(Updates.INSTALL, false)) app.updates.install()
-        if (savedInstanceState == null) openTorrent(intent)
+        if (savedInstanceState == null) { openTorrent(intent); if (intent.getBooleanExtra(OPEN_ADD_ALBUMS, false)) openAddAlbums() }
         // An update downloaded in the background offers to install while the app is open; the notification offers it too.
         lifecycleScope.launch {
             snapshotFlow { app.updates.ready }.collectLatest {
@@ -201,6 +201,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(OPEN_NOW_PLAYING, false)) ui.nowOpen = true
         if (intent.getBooleanExtra(Updates.INSTALL, false)) (application as App).updates.install()
+        if (intent.getBooleanExtra(OPEN_ADD_ALBUMS, false)) openAddAlbums()
         openTorrent(intent)
     }
 
@@ -212,11 +213,18 @@ class MainActivity : ComponentActivity() {
             else -> null
         } ?: return
         ui.addAlbums.openTorrent(uri)
+        openAddAlbums()
+    }
+
+    private fun openAddAlbums() {
         if (ui.stack(Tab.Search).lastOrNull() !is Screen.AddAlbumsView) ui.open(Screen.AddAlbumsView(), Tab.Search)
         else { ui.nowOpen = false; ui.tab = Tab.Search }
     }
 
-    companion object { const val OPEN_NOW_PLAYING = "openNowPlaying" }
+    companion object {
+        const val OPEN_NOW_PLAYING = "openNowPlaying"
+        const val OPEN_ADD_ALBUMS = "openAddAlbums"
+    }
 
     override fun onResume() {
         super.onResume()
