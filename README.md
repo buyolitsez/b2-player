@@ -112,10 +112,10 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
 
 - B2 access: `b2_authorize_account` (native API), then GET `…/file/<bucket>/<key>` with the token.
 - Stream cache: 4 GB SimpleCache, LRU; the cache key is a `b2://` URI, independent of the token.
-- Discover, in the Library: new albums not played yet, albums started but not finished, unheard albums with
-  the best guess at their rating, learned from the ratings and the sound, albums rated 8 and up and liked tracks not played in 60 days, other unheard albums, and tracks
-  that sound like an album played a lot lately. A tap on a section's title opens its whole list; the order changes every
-  day (`Suggestions.kt` in `core/`).
+- Discover, in the Library: new albums not played yet, albums started but not finished, unheard albums with the best
+  guess at their rating (learned from the ratings and the sound), albums rated 8 and up and liked tracks not played in
+  60 days, other unheard albums, and tracks that sound like an album played a lot lately. A tap on a section's title
+  opens its whole list; the order changes every day (`Suggestions.kt` in `core/`).
 - Similar tracks, in a track's menu, and "Continue with similar tracks" at the end of the queue: tracks that sound alike,
   found on the phone (`Sound` in `core/`) with `sound.bin` from the bucket, no Claude key needed. `tools/publish-sound.sh` makes
   the file on a computer with torch and onnxruntime from whole tracks and adds new albums to it; without it both are hidden.
