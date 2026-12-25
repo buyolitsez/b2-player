@@ -945,9 +945,11 @@ fun ReorderableCollectionItemScope.longPressDrag(): Modifier {
     return Modifier.longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) })
 }
 
+val DragHandleWidth = 40.dp
+
 @Composable
 fun DragHandle(modifier: Modifier) =
-    Box(modifier.size(40.dp, 60.dp), Alignment.Center) { Icon(Icons.Default.DragHandle, null, Modifier.size(20.dp), tint = Color(0xFF6E6E6E)) }
+    Box(modifier.size(DragHandleWidth, 60.dp), Alignment.Center) { Icon(Icons.Default.DragHandle, null, Modifier.size(20.dp), tint = Color(0xFF6E6E6E)) }
 
 @UnstableApi
 @Composable
