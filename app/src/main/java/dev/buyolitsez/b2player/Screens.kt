@@ -323,17 +323,15 @@ private fun ColumnScope.PeriodPicker(ui: Ui, title: String, noun: String, list: 
     val scope = rememberCoroutineScope()
     var days by remember { mutableIntStateOf(ui.prefs.recentDays.value) }
     val cut = remember(days) { cutOf(days) }
-    // The thumb follows the finger between the stops, and the edge of the period, in rows, glides after it to the nearest one.
+    // The thumb follows the finger between the stops, and the list glides after it to the nearest one.
     val thumb = remember { Animatable(stopOf(days).coerceAtLeast(0).toFloat()) }
-    val edge = remember { Animatable(cut.toFloat()) }
-    LaunchedEffect(cut) { edge.animateTo(cut.toFloat(), spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.01f)) }
     val pick = remember { { d: Int ->
         days = d; ui.prefs.recentDays.set(d)
         scope.launch { thumb.animateTo(stopOf(d).coerceAtLeast(0).toFloat()) }
         Unit
     } }
     Text(title, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
-    DatedList(ui, list, edge, pick, Modifier.weight(1f))
+    DatedList(ui, list, cut, pick, Modifier.weight(1f))
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (days > 1) "Last $days days" else periodLabel(days), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -355,16 +353,21 @@ private fun PeriodSlider(thumb: Animatable<Float, AnimationVector1D>, last: Int,
     Modifier.systemGestureExclusion(), valueRange = 0f..last.toFloat(), onValueChangeFinished = onFinished,
 )
 
-/** [list] scrolled so that the [edge] of the period stays in view. The edge is read only while scrolling and drawing: its move recomposes no rows. */
+/** [list] scrolled so that the edge of the period, after [cut] rows, stays in view. The edge is read only while drawing: its move recomposes no rows. */
 @UnstableApi
 @Composable
-private fun DatedList(ui: Ui, list: List<Dated>, edge: Animatable<Float, AnimationVector1D>, pick: (Int) -> Unit, modifier: Modifier) {
-    val state = rememberLazyListState((edge.value.toInt() - 6).coerceAtLeast(0))
+private fun DatedList(ui: Ui, list: List<Dated>, cut: Int, pick: (Int) -> Unit, modifier: Modifier) {
+    val edge = remember { Animatable(cut.toFloat()) }
+    val state = rememberLazyListState((cut - 6).coerceAtLeast(0))
     val row = with(LocalDensity.current) { 56.dp.roundToPx() }
     val line = MaterialTheme.colorScheme.primary
-    LaunchedEffect(state) {
+    LaunchedEffect(cut) {
         val height = snapshotFlow { state.layoutInfo.viewportSize.height }.first { it > 0 }
-        snapshotFlow { (edge.value * row - height * 0.6f).roundToInt().coerceAtLeast(0) }.collect { state.scrollToItem(it / row, it % row) }
+        edge.animateTo(cut.toFloat(), spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.01f)) {
+            // Requested, not scrolled to: it lands in the same frame as the edge, or a fast move would flash the rows of the other side.
+            val y = (value * row - height * 0.6f).roundToInt().coerceAtLeast(0)
+            state.requestScrollToItem(y / row, y % row)
+        }
     }
     LazyColumn(
         modifier.fillMaxWidth().drawWithContent {
