@@ -111,6 +111,8 @@ class Album(
 
 private val GENRE_SEPARATORS = Regex("[|/,;]")
 private val GENRE_SPELLING = Regex("[-\\s]")
+/** The same for spellings of one genre that differ only in case, hyphens and spaces: "Post Punk", "Post-punk". */
+fun genreKey(name: String) = name.lowercase().replace(GENRE_SPELLING, "")
 
 class Folder(val name: String, val path: String) {
     val folders = sortedMapOf<String, Folder>(String.CASE_INSENSITIVE_ORDER)
@@ -126,11 +128,11 @@ class Catalog(val albums: List<Album>) {
             .map { list -> list.groupingBy { it.artist }.eachCount().maxBy { it.value }.key to list }
             .sortedBy { it.first.lowercase() }
     /**
-     * Albums by genre tag; albums without one come last under an empty name. Spellings that differ only in case,
-     * hyphens and spaces ("Post Punk", "Post-punk") are one genre, named by the most common of them.
+     * Albums by genre tag; albums without one come last under an empty name. Spellings with the same [genreKey]
+     * are one genre, named by the most common of them.
      */
     val genres: List<Pair<String, List<Album>>> =
-        albums.flatMap { a -> a.genres.ifEmpty { listOf("") }.map { it to a } }.groupBy { it.first.lowercase().replace(GENRE_SPELLING, "") }.values
+        albums.flatMap { a -> a.genres.ifEmpty { listOf("") }.map { it to a } }.groupBy { genreKey(it.first) }.values
             .map { list -> list.groupingBy { it.first }.eachCount().maxBy { it.value }.key to list.map { it.second }.distinct() }
             .sortedWith(compareBy({ it.first.isEmpty() }, { it.first.lowercase() }))
     val root = Folder("Folders", "").also { root ->

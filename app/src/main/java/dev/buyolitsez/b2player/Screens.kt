@@ -386,8 +386,9 @@ fun GenresTab(ui: Ui, cat: Catalog) {
 
 @UnstableApi
 @Composable
-fun GenreScreen(ui: Ui, cat: Catalog, name: String) {
-    val albums = remember(cat, name) { cat.genres.firstOrNull { it.first == name }?.second.orEmpty() }
+fun GenreScreen(ui: Ui, cat: Catalog, genre: String) {
+    // An album page opens the genre as its own tag spells it.
+    val (name, albums) = remember(cat, genre) { cat.genres.firstOrNull { genreKey(it.first) == genreKey(genre) } ?: (genre to emptyList()) }
     val tracks = remember(albums) { albums.flatMap { it.tracks } }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
@@ -585,6 +586,14 @@ fun AlbumScreen(ui: Ui, a: Album) {
                         listOfNotNull(a.year?.toString(), plural(a.tracks.size, "track"), formatLong(a.duration)).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall, color = Muted,
                     )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        a.genres.distinctBy(::genreKey).forEach { g ->
+                            Text(
+                                g, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.copyOnHold(ui, g) { ui.open(Screen.GenreView(g), Tab.Library) }.padding(vertical = 6.dp),
+                            )
+                        }
+                    }
                     RatingPicker(ui.rating(a)) { ui.setRating(a, it) }
                 }
                 Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, a.id, a.title, tracks, order = order, source = "album:${a.id}", menu = { close ->
