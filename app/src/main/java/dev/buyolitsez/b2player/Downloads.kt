@@ -189,9 +189,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
     }
 }
 
-fun notify(context: Context, id: Int, n: Notification) {
+fun notify(context: Context, id: Int, n: Notification, tag: String? = null) {
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-        NotificationManagerCompat.from(context).notify(id, n)
+        NotificationManagerCompat.from(context).notify(tag, id, n)
     }
 }
 

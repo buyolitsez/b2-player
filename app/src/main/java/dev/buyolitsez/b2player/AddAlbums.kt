@@ -1,5 +1,7 @@
 package dev.buyolitsez.b2player
 
+import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -12,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -20,7 +23,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.media3.common.util.UnstableApi
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -30,6 +43,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.TimeUnit
 
 /**
  * Albums added through the computer: `cmus-b2-add --serve` there (cmus contrib/cmus-b2-phone.service), reached over
@@ -47,8 +61,12 @@ class AddAlbums(private val ui: Ui) {
     class Torrent(val id: String, val name: String, val files: List<TorrentFile>)
     class Album(val name: String, val target: String?, val note: String)
     class Plan(val id: String, val albums: List<Album>)
-    class Download(val source: String, val albums: List<String>, val status: String) {
-        val ended get() = status.startsWith("done") || status.startsWith("error")
+    /** Broken text in a tag of a downloaded album, what it should be, and how many files have it. */
+    class BrokenTag(val album: String, val tag: String, val old: String, val new: String, val files: Int)
+    /** [broken] isn't empty while the download waits for the answer whether to fix these tags. */
+    class Download(val id: String, val source: String, val albums: List<String>, val status: String, val broken: List<BrokenTag>) {
+        val ended get() = status.startsWith("done") || status.startsWith("error") || status.startsWith("stopped")
+        val title get() = albums.joinToString { it.substringAfter('/') }
     }
 
     var query by mutableStateOf("")
@@ -116,6 +134,7 @@ class AddAlbums(private val ui: Ui) {
         run("Starting the download…") {
             call("start", JSONObject().put("plan", p.id))
             picked.clear(); torrent = null  // the torrent is downloading now; search results stay to pick more
+            AddAlbumsWorker.watch(ui.context)
             ui.toast("Downloading on the computer. The albums show up in the library once added")
             refreshDownloads()
         }
@@ -123,12 +142,23 @@ class AddAlbums(private val ui: Ui) {
 
     /** The computer's downloads; one that just ended reloads the library, which has the new albums now. */
     suspend fun refreshDownloads() {
-        val now = runCatching { call("jobs", null).getJSONArray("jobs").objects().map { o ->
-            Download(o.getString("source"), o.getJSONArray("albums").let { a -> List(a.length()) { a.getString(it) } }, o.getString("status"))
-        } }.getOrNull() ?: return
+        val now = runCatching { downloads(server) }.getOrNull() ?: return
         val wasRunning = downloads.filter { !it.ended }.map { it.albums }.toSet()
         if (now.any { it.ended && it.status.startsWith("done") && it.albums in wasRunning }) ui.refreshCatalog()
         downloads = now
+    }
+
+    /** The download whose broken tags are shown. */
+    var asked by mutableStateOf<Download?>(null)
+
+    /** Fixes the broken tags of the download or leaves them as they are; then it goes on. */
+    fun answer(d: Download, fix: Boolean) {
+        asked = null
+        run(if (fix) "Fixing the tags…" else "Going on…") {
+            call("answer", JSONObject().put("job", d.id).put("fix", fix))
+            NotificationManagerCompat.from(ui.context).cancel(d.id, AddAlbumsWorker.NOTIFICATION)
+            refreshDownloads()
+        }
     }
 
     /** The request that could not reach the computer, to run again once Tailscale is on. */
@@ -162,30 +192,82 @@ class AddAlbums(private val ui: Ui) {
         }
     }
 
-    /** A request to the computer; its error message comes back as an exception. */
-    private suspend fun call(path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
-        val c = URL("http://${ui.prefs.soulseekServer.value.trim()}/$path").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 180_000  // a search and Claude's answer take a while
-        try {
-            if (body != null) {
-                c.requestMethod = "POST"; c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json")
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-            }
-            val ok = c.responseCode == 200
-            val text = (if (ok) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
-            val json = runCatching { JSONObject(text) }.getOrNull()
-            if (!ok) throw RuntimeException(json?.optString("error")?.takeIf { it.isNotEmpty() } ?: "HTTP ${c.responseCode}")
-            json ?: throw RuntimeException("Unexpected answer from the computer")
-        } finally { c.disconnect() }
-    }
-
-    private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
+    private val server get() = ui.prefs.soulseekServer.value
+    private suspend fun call(path: String, body: JSONObject?) = call(server, path, body)
 
     companion object {
         private val COVER_EXT = setOf("jpg", "jpeg", "png")
         private const val TAILSCALE = "com.tailscale.ipn"
+
+        /** A request to the computer; its error message comes back as an exception. */
+        private suspend fun call(server: String, path: String, body: JSONObject?): JSONObject = withContext(Dispatchers.IO) {
+            val c = URL("http://${server.trim()}/$path").openConnection() as HttpURLConnection
+            c.connectTimeout = 10_000
+            c.readTimeout = 180_000  // a search and Claude's answer take a while
+            try {
+                if (body != null) {
+                    c.requestMethod = "POST"; c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.outputStream.use { it.write(body.toString().toByteArray()) }
+                }
+                val ok = c.responseCode == 200
+                val text = (if (ok) c.inputStream else c.errorStream)?.use { it.readBytes().decodeToString() }.orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull()
+                if (!ok) throw RuntimeException(json?.optString("error")?.takeIf { it.isNotEmpty() } ?: "HTTP ${c.responseCode}")
+                json ?: throw RuntimeException("Unexpected answer from the computer")
+            } finally { c.disconnect() }
+        }
+
+        private fun JSONArray.objects() = List(length()) { getJSONObject(it) }
+
+        /** The downloads on the computer, running and of the last hour. */
+        suspend fun downloads(server: String): List<Download> = call(server, "jobs", null).getJSONArray("jobs").objects().map { o ->
+            Download(o.optString("id"), o.getString("source"), o.getJSONArray("albums").let { a -> List(a.length()) { a.getString(it) } }, o.getString("status"),
+                o.optJSONArray("broken")?.objects().orEmpty().map { BrokenTag(it.getString("album"), it.getString("tag"), it.getString("old"), it.getString("new"), it.getInt("files")) })
+        }
+    }
+}
+
+/**
+ * Looks at the downloads on the computer every 15 minutes, the shortest Android allows, until they end: a notification
+ * tells when one waits for an answer about broken tags.
+ */
+@UnstableApi
+class AddAlbumsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as App
+        val downloads = runCatching { AddAlbums.downloads(app.prefs.soulseekServer.value) }.getOrNull() ?: return Result.success()  // Tailscale is off
+        val asked = app.getSharedPreferences("add-albums", Context.MODE_PRIVATE)  // one notification for each download
+        val seen = asked.getStringSet("asked", null).orEmpty()
+        val waiting = downloads.filter { it.broken.isNotEmpty() }
+        waiting.filter { it.id !in seen }.forEach { d ->
+            NotificationManagerCompat.from(app).createNotificationChannel(
+                NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName("Adding albums").build()
+            )
+            val open = Intent(app, MainActivity::class.java).putExtra(MainActivity.OPEN_ADD_ALBUMS, true)
+            notify(app, NOTIFICATION, NotificationCompat.Builder(app, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle("Fix the broken tags of ${d.title}?")
+                .setContentText(d.broken.first().let { "${it.old} → ${it.new}" })
+                .setContentIntent(PendingIntent.getActivity(app, NOTIFICATION, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true).build(), tag = d.id)
+        }
+        asked.edit().putStringSet("asked", waiting.map { it.id }.toSet()).apply()
+        if (downloads.all { it.ended }) WorkManager.getInstance(app).cancelUniqueWork(WORK)
+        return Result.success()
+    }
+
+    companion object {
+        const val NOTIFICATION = 6
+        private const val CHANNEL = "add-albums"
+        private const val WORK = "add-albums"
+
+        fun watch(context: Context) {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK, ExistingPeriodicWorkPolicy.UPDATE,
+                PeriodicWorkRequestBuilder<AddAlbumsWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build(),
+            )
+        }
     }
 }
 
@@ -229,10 +311,11 @@ fun AddAlbumsScreen(ui: Ui, query: String) {
             if (s.downloads.isNotEmpty()) {
                 item { SectionTitle("Downloads on the computer") }
                 items(s.downloads) { d ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                        Text(d.albums.joinToString { it.substringAfter('/') }, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.fillMaxWidth().clickable(d.broken.isNotEmpty()) { s.asked = d }.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("${d.source} · ${d.status}", style = MaterialTheme.typography.bodySmall,
                             color = if (d.status.startsWith("error")) MaterialTheme.colorScheme.error else Muted)
+                        if (d.broken.isNotEmpty()) Box(Modifier.padding(top = 8.dp)) { Pill("See what changes", active = true) { s.asked = d } }
                     }
                 }
             }
@@ -241,6 +324,33 @@ fun AddAlbumsScreen(ui: Ui, query: String) {
         }
     }
     s.plan?.let { PlanDialog(s, it) }
+    s.asked?.let { BrokenTagsDialog(s, it) }
+}
+
+/** The broken tags of a downloaded album, old and new; outside of it the download goes on waiting. */
+@UnstableApi
+@Composable
+private fun BrokenTagsDialog(s: AddAlbums, d: AddAlbums.Download) {
+    AlertDialog(
+        { s.asked = null }, containerColor = Gray2, title = { Text("Fix broken tags?") },
+        text = {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                d.broken.groupBy { it.album }.forEach { (album, tags) ->
+                    Text(album.substringAfter('/'), style = MaterialTheme.typography.titleSmall)
+                    tags.forEach { t ->
+                        Column {
+                            Text("${t.tag}${if (t.files > 1) " · ${t.files} files" else ""}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                            Text(t.old, style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            Text(t.new, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                if (d.source == "Torrent") Text("The torrent doesn't seed the files that are changed.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        },
+        confirmButton = { TextButton({ s.answer(d, true) }) { Text("Fix") } },
+        dismissButton = { TextButton({ s.answer(d, false) }) { Text("Keep as is") } },
+    )
 }
 
 /** The Soulseek results: a row per folder found, tap to pick, the arrow shows its files. */
