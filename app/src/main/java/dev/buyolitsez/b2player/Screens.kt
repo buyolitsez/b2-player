@@ -67,66 +67,130 @@ fun <T> rememberInBackground(vararg keys: Any?, compute: () -> T): T {
 @UnstableApi
 @Composable
 fun AlbumsTab(ui: Ui, cat: Catalog) {
-    val sort = AlbumSort.entries.firstOrNull { it.name == ui.prefs.albumSort.value } ?: AlbumSort.Artist
-    val days = ui.prefs.recentDays
-    val minRating = ui.prefs.minRating
-    var ratingMenu by remember { mutableStateOf(false) }
-    val albums = rememberInBackground(cat, sort, days.value, minRating.value, ui.version) { sortAlbums(ui, cat.albums) }
-    fun ratingLabel(r: Int) = when (r) { 0 -> "All"; -1 -> "Unrated"; 10 -> "10"; else -> "$r and up" }
-    AlbumGrid(ui, albums, whyEmpty(ui, empty = when (sort) {
-        AlbumSort.Artist -> "No albums yet"
-        AlbumSort.Recent -> "Nothing added in this period"
-        AlbumSort.Liked -> "Nothing liked in this period"
-        AlbumSort.Rating -> "No albums with this rating"
-    }), header = {
-        // Sort order, the period of "Recently added" or "Recently liked", grid or list.
-        Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            SortButton(sort.title, AlbumSort.entries.map { it.title }) { ui.prefs.albumSort.set(AlbumSort.entries[it].name) }
-            Spacer(Modifier.weight(1f))
-            if (sort == AlbumSort.Rating) Box {
-                Text(ratingLabel(minRating.value), Modifier.clip(RoundedCornerShape(8.dp)).clickable { ratingMenu = true }.padding(8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
-                DropdownMenu(ratingMenu, { ratingMenu = false }, containerColor = Gray2) {
-                    listOf(0, 10, 9, 8, 7, 6, 5, -1).forEach { r -> DropdownMenuItem({ Text(ratingLabel(r)) }, { ratingMenu = false; minRating.set(r) }) }
-                }
-            }
-            if (sort == AlbumSort.Recent || sort == AlbumSort.Liked) PeriodButton(ui, sort.title, "album") {
-                sortAlbums(ui, cat.albums, days = 0).map { a ->
-                    Dated(a.cover, a.title, a.artist, if (sort == AlbumSort.Recent) a.added * 1000 else a.tracks.maxOf { ui.likeOrder(it) })
-                }
-            }
-            SmallIcon(if (ui.prefs.albumGrid.value) Icons.Default.ViewList else Icons.Default.GridView, size = 18.dp) {
-                ui.prefs.albumGrid.set(!ui.prefs.albumGrid.value)
-            }
-        }
-    }, label = { a ->
-        when (sort) {
-            AlbumSort.Artist -> initial(a.artist)
-            AlbumSort.Recent -> monthLabel(a.added * 1000)
-            AlbumSort.Rating -> ui.rating(a)?.let { formatRating(it) }
-            AlbumSort.Liked -> null
-        }
-    })
+    val sort = ui.albumSort
+    val picked = ui.prefs.albumGroups
+    val shown = rememberInBackground(cat, sort, ui.prefs.recentDays.value, picked.value, ui.version) { shownAlbums(ui, cat.albums) }
+    AlbumGrid(ui, shown.list, whyEmpty(ui, empty = noAlbums(sort)), header = {
+        AlbumSortRow(ui, cat.albums, shown, sort, { ui.prefs.albumSort.set(it.name) }, ui.albumGroups) { picked.set(it.joinToString("|")) }
+    }, label = { albumLabel(ui, sort, it) })
 }
 
+private fun noAlbums(sort: AlbumSort) = when (sort) {
+    AlbumSort.Recent -> "Nothing added in this period"
+    AlbumSort.Liked -> "Nothing liked in this period"
+    else -> "No albums yet"
+}
+
+/** Above a grid of albums: the sort order, the period of "Recently added" or "Recently liked", grid or list, and the groups to pick from. */
+@UnstableApi
+@Composable
+private fun AlbumSortRow(
+    ui: Ui, all: List<Album>, shown: Shown<Album>, sort: AlbumSort, onSort: (AlbumSort) -> Unit, picked: Set<String>, onPick: (Set<String>) -> Unit,
+) = Column(Modifier.padding(bottom = 2.dp)) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SortButton(sort.title, AlbumSort.entries.map { it.title }) { i ->
+            val s = AlbumSort.entries[i]
+            onSort(s)
+            if (s == AlbumSort.Random) ui.reshuffle()
+        }
+        Spacer(Modifier.weight(1f))
+        Text(plural(shown.list.size, "album"), style = MaterialTheme.typography.bodySmall, color = Muted)
+        if (sort == AlbumSort.Recent || sort == AlbumSort.Liked) PeriodButton(ui, sort.title, "album") {
+            sortAlbums(ui, all, sort, days = 0).map { a ->
+                Dated(a.cover, a.title, a.artist, if (sort == AlbumSort.Recent) a.added * 1000 else a.tracks.maxOf { ui.likeOrder(it) })
+            }
+        }
+        SmallIcon(if (ui.prefs.albumGrid.value) Icons.Default.ViewList else Icons.Default.GridView, size = 18.dp) {
+            ui.prefs.albumGrid.set(!ui.prefs.albumGrid.value)
+        }
+    }
+    GroupPills(shown.groups, picked, onPick)
+}
+
+/** What the fast scroller shows at [a]. */
+@UnstableApi
+private fun albumLabel(ui: Ui, sort: AlbumSort, a: Album) = when (sort) {
+    AlbumSort.Artist -> initial(a.artist)
+    AlbumSort.Recent -> monthLabel(a.added * 1000)
+    AlbumSort.Rating -> ui.rating(a)?.let { formatRating(it) }
+    AlbumSort.Year -> a.year?.toString()
+    AlbumSort.Liked, AlbumSort.Random -> null
+}
+
+/** A sorted list with only the picked of its [groups]: decades by year, whole points by rating, and so on, in the order of the list. */
+class Shown<T>(val list: List<T>, val groups: List<String>)
+
+/** This sorted list with only the [picked] groups; all of it when it has none of them, or when [group] gives null as the order has no groups. */
+private fun <T> List<T>.pick(picked: Set<String>, group: (T) -> String?): Shown<T> {
+    val of = map(group)
+    val groups = of.filterNotNull().distinct()
+    val on = picked.intersect(groups.toSet())
+    return Shown(if (on.isEmpty()) this else filterIndexed { i, _ -> of[i] in on }, groups)
+}
+
+/** Chips to keep only some [groups] of a sorted list; several can be picked. Nothing when there is no choice. */
+@Composable
+private fun GroupPills(groups: List<String>, picked: Set<String>, onPick: (Set<String>) -> Unit) {
+    if (groups.size < 2) return
+    val on = picked.intersect(groups.toSet())
+    Row(Modifier.fadingScroll(rememberScrollState()).padding(top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill("All", active = on.isEmpty()) { onPick(emptySet()) }
+        groups.forEach { g -> Pill(g, active = g in on) { onPick(if (g in on) on - g else on + g) } }
+    }
+}
+
+private fun decade(year: Int?) = if (year == null) "No year" else "${year / 10 * 10}s"
+
+private fun lengthGroup(seconds: Double) = when {
+    seconds < 120 -> "Under 2 min"
+    seconds < 300 -> "2–5 min"
+    seconds < 600 -> "5–10 min"
+    seconds < 1200 -> "10–20 min"
+    else -> "Over 20 min"
+}
+
+/** The group of [t] in a list sorted by [s], null when that order has no groups. */
+private fun trackGroup(ui: Ui, s: ListSort, t: Track): String? = when (s) {
+    ListSort.Year -> decade(t.album.year)
+    ListSort.Length -> lengthGroup(t.duration)
+    ListSort.Added -> monthGroup(t.album.added * 1000)
+    ListSort.Liked -> monthGroup(ui.likeOrder(t))
+    else -> null
+}
+
+private fun monthGroup(ms: Long) = if (ms > 0) monthLabel(ms) else "No date"
+
+private val month = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+
 /** "Nov 2026": where the fast scroller is in a list newest first. */
-private fun monthLabel(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH))
+private fun monthLabel(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(month)
 
 /** Epoch ms from which "Recently added" and "Recently liked" keep things: the start of the day for a period of [days], today included; 0 keeps all. */
 private fun since(days: Int) = if (days > 0) LocalDate.now().minusDays(days - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else 0L
 
-/** [list] in the albums' sort order, with only the albums its period of [days] or its rating keeps. */
-fun sortAlbums(ui: Ui, list: List<Album>, days: Int = ui.prefs.recentDays.value): List<Album> {
+/** [list] in the order of [sort], with only the albums its period of [days] keeps. */
+@UnstableApi
+fun sortAlbums(ui: Ui, list: List<Album>, sort: AlbumSort, days: Int = ui.prefs.recentDays.value): List<Album> {
     val since = since(days)
-    val minRating = ui.prefs.minRating.value
-    return when (AlbumSort.entries.firstOrNull { it.name == ui.prefs.albumSort.value } ?: AlbumSort.Artist) {
+    return when (sort) {
         AlbumSort.Artist -> list
         AlbumSort.Recent -> list.filter { it.added * 1000 >= since }.sortedByDescending { it.added }
         AlbumSort.Liked -> list.map { a -> a to a.tracks.maxOf { ui.likeOrder(it) } }.filter { it.second >= since }
             .sortedWith(compareByDescending<Pair<Album, Long>> { it.second }.thenByDescending { it.first.added }).map { it.first }
-        AlbumSort.Rating -> list.map { it to ui.rating(it) }
-            .filter { (_, r) -> when (minRating) { 0 -> true; -1 -> r == null; else -> r != null && r >= minRating } }
-            .sortedByDescending { it.second ?: 0.0 }.map { it.first }
+        AlbumSort.Rating -> list.map { it to ui.rating(it) }.sortedByDescending { it.second ?: 0.0 }.map { it.first }
+        // Albums without a year go last.
+        AlbumSort.Year -> list.sortedBy { it.year ?: Int.MAX_VALUE }
+        AlbumSort.Random -> list.sortedBy { ui.randomPlace(it.id) }
+    }
+}
+
+/** What Albums shows of [list]; a genre has its own [sort] and [picked] groups. */
+@UnstableApi
+fun shownAlbums(ui: Ui, list: List<Album>, sort: AlbumSort = ui.albumSort, picked: Set<String> = ui.albumGroups) = sortAlbums(ui, list, sort).pick(picked) { a ->
+    when (sort) {
+        AlbumSort.Rating -> ui.rating(a)?.toInt()?.toString() ?: "Unrated"
+        AlbumSort.Year -> decade(a.year)
+        else -> null
     }
 }
 
@@ -143,7 +207,15 @@ fun sortTracks(ui: Ui, list: List<Track>, days: Int = ui.prefs.recentDays.value)
         TrackSort.Album -> list.sortedWith(trackOrder(ui, ListSort.Album)!!)
         TrackSort.Year -> list.sortedWith(trackOrder(ui, ListSort.Year)!!)
         TrackSort.Length -> list.sortedWith(trackOrder(ui, ListSort.Length)!!)
+        TrackSort.Random -> list.sortedWith(trackOrder(ui, ListSort.Random)!!)
     }
+}
+
+/** What Tracks shows of [list]. */
+@UnstableApi
+fun shownTracks(ui: Ui, list: List<Track>): Shown<Track> {
+    val by = when (ui.prefs.trackSort.value) { TrackSort.Year.name -> ListSort.Year; TrackSort.Length.name -> ListSort.Length; else -> ListSort.Own }
+    return sortTracks(ui, list).pick(ui.trackGroups) { trackGroup(ui, by, it) }
 }
 
 /** How [s] orders tracks; null for the list's own order. Equal tracks keep their order, so an album stays in track order. */
@@ -157,6 +229,7 @@ fun trackOrder(ui: Ui, s: ListSort): Comparator<Track>? = when (s) {
     ListSort.Length -> compareBy { it.duration }
     ListSort.Added -> compareByDescending { it.album.added }
     ListSort.Liked -> compareByDescending { ui.likeOrder(it) }
+    ListSort.Random -> compareBy { ui.randomPlace(it.id) }
 }
 
 /** The orders that change something in [tracks]: those by which at least two of them differ. */
@@ -165,13 +238,19 @@ fun sortsFor(ui: Ui, tracks: List<Track>): List<ListSort> = ListSort.entries.fil
     c == null || tracks.any { c.compare(it, tracks[0]) != 0 }
 }
 
-/** The order of a screen's tracks; picking the current order again turns it around. */
-class TrackListOrder(private val by: MutableState<ListSort>, private val down: MutableState<Boolean>) {
+/** The order of a screen's tracks and the groups picked in it; picking the current order again turns it around, and the random one gets shuffled anew. */
+class TrackListOrder(private val by: MutableState<ListSort>, private val down: MutableState<Boolean>, private val groups: MutableState<Set<String>>) {
     val sort get() = by.value
     val reversed get() = down.value
     val isOwn get() = sort == ListSort.Own && !reversed
 
-    fun pick(s: ListSort) { if (s == sort) down.value = !reversed else { by.value = s; down.value = false } }
+    var picked by groups
+
+    fun pick(ui: Ui, s: ListSort) {
+        if (s == sort && s != ListSort.Random) { down.value = !reversed; return }
+        by.value = s; down.value = false; picked = emptySet()
+        if (s == ListSort.Random) ui.reshuffle()
+    }
 
     /** [list] in this order, [track] being the track of an item. */
     fun <T> apply(ui: Ui, list: List<T>, track: (T) -> Track): List<T> {
@@ -180,10 +259,14 @@ class TrackListOrder(private val by: MutableState<ListSort>, private val down: M
     }
 
     fun apply(ui: Ui, tracks: List<Track>) = apply(ui, tracks) { it }
+
+    /** [list] in this order with only the picked groups. */
+    fun <T> shown(ui: Ui, list: List<T>, track: (T) -> Track) = apply(ui, list, track).pick(picked) { trackGroup(ui, sort, track(it)) }
 }
 
 @Composable
-fun rememberTrackListOrder() = TrackListOrder(rememberSaveable { mutableStateOf(ListSort.Own) }, rememberSaveable { mutableStateOf(false) })
+fun rememberTrackListOrder() =
+    TrackListOrder(rememberSaveable { mutableStateOf(ListSort.Own) }, rememberSaveable { mutableStateOf(false) }, rememberSaveable { mutableStateOf(emptySet()) })
 
 /** A track or an album in [PeriodSheet]; [at] is when it was added or liked (epoch ms), 0 when that isn't known. */
 class Dated(val cover: String?, val title: String, val subtitle: String, val at: Long) {
@@ -285,13 +368,18 @@ fun SortButton(title: String, options: List<String>, onPick: (Int) -> Unit) = Bo
 fun TracksTab(ui: Ui, cat: Catalog) {
     val sort = TrackSort.entries.firstOrNull { it.name == ui.prefs.trackSort.value } ?: TrackSort.Artist
     val days = ui.prefs.recentDays.value
-    val tracks = rememberInBackground(cat, sort, days, ui.version) { sortTracks(ui, cat.tracks) }
+    val shown = rememberInBackground(cat, sort, days, ui.prefs.trackGroups.value, ui.version) { shownTracks(ui, cat.tracks) }
+    val tracks = shown.list
     val state = rememberLazyListState()
     Box {
         LazyColumn(state = state, contentPadding = listPadding()) {
             item {
                 Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SortButton(sort.title, TrackSort.entries.map { it.title }) { ui.prefs.trackSort.set(TrackSort.entries[it].name) }
+                    SortButton(sort.title, TrackSort.entries.map { it.title }) { i ->
+                        val s = TrackSort.entries[i]
+                        ui.prefs.trackSort.set(s.name)
+                        if (s == TrackSort.Random) ui.reshuffle()
+                    }
                     Spacer(Modifier.weight(1f))
                     Text(plural(tracks.size, "track"), style = MaterialTheme.typography.bodySmall, color = Muted)
                     if (sort == TrackSort.Recent || sort == TrackSort.Liked) PeriodButton(ui, sort.title, "track") {
@@ -300,6 +388,7 @@ fun TracksTab(ui: Ui, cat: Catalog) {
                         }
                     }
                 }
+                Box(Modifier.padding(horizontal = 20.dp)) { GroupPills(shown.groups, ui.trackGroups) { ui.prefs.trackGroups.set(it.joinToString("|")) } }
             }
             if (tracks.isEmpty()) item {
                 Note(whyEmpty(ui, empty = when (sort) { TrackSort.Recent -> "Nothing added in this period"; TrackSort.Liked -> "Nothing liked in this period"; else -> "No tracks yet" }))
@@ -310,7 +399,7 @@ fun TracksTab(ui: Ui, cat: Catalog) {
             when (sort) {
                 TrackSort.Artist -> initial(tracks[i].album.artist)
                 TrackSort.Recent -> monthLabel(tracks[i].album.added * 1000)
-                TrackSort.Liked, TrackSort.Length -> null
+                TrackSort.Liked, TrackSort.Length, TrackSort.Random -> null
                 TrackSort.Title -> initial(tracks[i].title)
                 TrackSort.Album -> initial(tracks[i].album.title)
                 TrackSort.Year -> tracks[i].album.year?.toString()
@@ -342,11 +431,12 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
     val fq = remember(q) { Query(q) }
     val byTracks = ui.prefs.artistTracks
     val order = rememberTrackListOrder()
-    val shownTracks = remember(tracks, fq, order.sort, order.reversed, ui.version) { order.apply(ui, tracks).filterBy(fq) { it.searchKey } }
+    val sorted = remember(tracks, order.sort, order.reversed, order.picked, ui.version) { order.shown(ui, tracks) { it } }
+    val shownTracks = remember(sorted, fq) { sorted.list.filterBy(fq) { it.searchKey } }
     val header = @Composable {
         Column {
             ScreenTitle(name, plural(albums.size, "album"), Modifier)
-            PlayButtons(ui, "artist:$name", name, if (byTracks.value) shownTracks else tracks, count = true, order = order.takeIf { byTracks.value }, menu = { close ->
+            PlayButtons(ui, "artist:$name", name, if (byTracks.value) shownTracks else tracks, count = true, order = order.takeIf { byTracks.value }, all = tracks, menu = { close ->
                 DropdownMenuItem({ Text("Delete from bucket") }, { close(); ui.deleting = Ui.DeleteRequest(name, tracks, true) },
                     leadingIcon = { Icon(Icons.Default.DeleteForever, null) })
             })
@@ -354,6 +444,7 @@ fun ArtistScreen(ui: Ui, cat: Catalog, name: String) {
                 Pill("Albums", active = !byTracks.value) { byTracks.set(false) }
                 Pill("Tracks", active = byTracks.value) { byTracks.set(true) }
             }
+            if (byTracks.value) GroupPills(sorted.groups, order.picked) { order.picked = it }
         }
     }
     Column {
@@ -389,18 +480,22 @@ fun GenresTab(ui: Ui, cat: Catalog) {
 fun GenreScreen(ui: Ui, cat: Catalog, genre: String) {
     // An album page opens the genre as its own tag spells it.
     val (name, albums) = remember(cat, genre) { cat.genres.firstOrNull { genreKey(it.first) == genreKey(genre) } ?: (genre to emptyList()) }
-    val tracks = remember(albums) { albums.flatMap { it.tracks } }
+    var sort by rememberSaveable { mutableStateOf(AlbumSort.Artist) }
+    var picked by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    val sorted = rememberInBackground(albums, sort, ui.prefs.recentDays.value, picked, ui.version) { shownAlbums(ui, albums, sort, picked) }
+    val tracks = remember(sorted) { sorted.list.flatMap { it.tracks } }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
-    val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
+    val shown = remember(sorted, fq) { sorted.list.filterBy(fq) { it.searchKey } }
     Column {
         FilterField(ui, q) { q = it }
-        AlbumGrid(ui, shown, whyEmpty(ui, q, "No albums here"), header = {
+        AlbumGrid(ui, shown, whyEmpty(ui, q, if (albums.isEmpty()) "No albums here" else noAlbums(sort)), header = {
             Column {
-                ScreenTitle(name.ifEmpty { NO_GENRE }, plural(albums.size, "album"), Modifier)
+                ScreenTitle(name.ifEmpty { NO_GENRE }, null, Modifier)
                 PlayButtons(ui, "genre:$name", name.ifEmpty { NO_GENRE }, tracks, count = true)
+                AlbumSortRow(ui, albums, sorted, sort, { sort = it }, picked) { picked = it }
             }
-        })
+        }, label = { albumLabel(ui, sort, it) })
     }
 }
 
@@ -513,13 +608,13 @@ fun DownloadDialog(ui: Ui, key: String, title: String, tracks: List<Track>, remo
 /**
  * Download, add to playlist and a menu on the left, shuffle and a large play button on the right.
  * [count] shows the number of tracks; [menu] adds rows to the menu after "Play next" and "Add to queue".
- * With [order] the menu also picks how the screen sorts its tracks, offering the orders that change something in [tracks].
+ * With [order] the menu also picks how the screen sorts its tracks, offering the orders that change something in [all] of them, before any filter.
  * [source] is what the queue can be built from again, see [SavedQueue].
  */
 @UnstableApi
 @Composable
 fun PlayButtons(
-    ui: Ui, key: String, title: String, tracks: List<Track>, count: Boolean = false, order: TrackListOrder? = null, source: String = "",
+    ui: Ui, key: String, title: String, tracks: List<Track>, count: Boolean = false, order: TrackListOrder? = null, all: List<Track> = tracks, source: String = "",
     menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
 ) {
     val dl = downloadProgress(ui, tracks)
@@ -527,7 +622,7 @@ fun PlayButtons(
     var open by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     val close = { open = false; sorting = false }
-    val sorts = remember(tracks, ui.version, order == null) { if (order == null) emptyList() else sortsFor(ui, tracks) }
+    val sorts = remember(all, ui.version, order == null) { if (order == null) emptyList() else sortsFor(ui, all) }
     // A whole album or playlist is a lot of data: downloading and removing it are confirmed with its size.
     var confirm by remember { mutableStateOf(false) }
     if (confirm) DownloadDialog(ui, key, title, tracks, remove = allDownloaded) { confirm = false }
@@ -542,8 +637,8 @@ fun PlayButtons(
                 SmallIcon(Icons.Default.MoreHoriz, Color(0xFFC9C9C9), 24.dp) { open = true }
                 DropdownMenu(open, close, containerColor = Gray2) {
                     if (sorting && order != null) sorts.forEach { s ->
-                        DropdownMenuItem({ Text(s.title) }, { close(); order.pick(s) }, trailingIcon = {
-                            if (s == order.sort) Icon(if (order.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, Modifier.size(18.dp))
+                        DropdownMenuItem({ Text(s.title) }, { close(); order.pick(ui, s) }, trailingIcon = {
+                            if (s == order.sort) Icon(if (s == ListSort.Random) Icons.Default.Shuffle else if (order.reversed) Icons.Default.ArrowUpward else Icons.Default.ArrowDownward, null, Modifier.size(18.dp))
                         })
                     } else {
                         DropdownMenuItem({ Text("Play next") }, { close(); ui.playNext(tracks) }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) })
@@ -733,12 +828,15 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
     // Rows keep their playlist index so remove works on the filtered list; dragging is off while filtering.
     val likeFilter = ui.libraryFilter
     val order = rememberTrackListOrder()
-    val shown = remember(tracks, fq, likeFilter, ui.version, order.sort, order.reversed) {
-        order.apply(ui, tracks.indices.filter { ui.shows(tracks[it]) }) { tracks[it] }.filterBy(fq) { tracks[it].searchKey }
+    val sorted = remember(tracks, likeFilter, ui.version, order.sort, order.reversed, order.picked) {
+        order.shown(ui, tracks.indices.filter { ui.shows(tracks[it]) }) { tracks[it] }
     }
+    val shown = remember(sorted, fq) { sorted.list.filterBy(fq) { tracks[it].searchKey } }
     val drag = fq.isEmpty() && likeFilter == LikeFilter.All && order.isOwn
-    // The header counts what the like filter shows.
-    val counted = remember(tracks, likeFilter, ui.version) { tracks.filter { ui.shows(it) } }
+    // The header counts what the like filter and the picked groups show.
+    val counted = remember(sorted) { sorted.list.map { tracks[it] } }
+    // Some groups of a playlist can't be built again from the playlist.
+    val source = if (order.picked.isEmpty()) "playlist:$id" else ""
     val shownTracks = remember(shown) { shown.map { tracks[it] } }
     Column {
         FilterField(ui, q) { q = it }
@@ -748,11 +846,12 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                 Column {
                     ScreenTitle(p.name, "${plural(counted.size, "track")} · ${formatLong(counted.sumOf { it.duration })}")
                     Box(Modifier.padding(horizontal = 20.dp)) {
-                        PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, source = "playlist:$id", menu = { close ->
+                        PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, all = tracks, source = source, menu = { close ->
                             DropdownMenuItem({ Text("Rename") }, { close(); renaming = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
                             DropdownMenuItem({ Text("Delete") }, { close(); confirmDelete = true }, leadingIcon = { Icon(Icons.Default.Delete, null) })
                         })
                     }
+                    Box(Modifier.padding(horizontal = 20.dp)) { GroupPills(sorted.groups, order.picked) { order.picked = it } }
                 }
             }
             if (shown.isEmpty()) item { Note(if (tracks.isEmpty()) "No tracks yet. “Add to playlist” is in the menu of every track" else whyEmpty(ui, q, "")) }
@@ -760,7 +859,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
                 val t = tracks[i]
                 ReorderableItem(reorder, key = keys[i], enabled = drag) {
                     TrackRow(
-                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = "playlist:$id") },
+                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = source) },
                         // Long press on the row selects it, so only the handle drags.
                         dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
                         onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
@@ -805,20 +904,22 @@ fun LikedScreen(ui: Ui, cat: Catalog) {
     val order = rememberTrackListOrder()
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
-    val liked = remember(cat, ui.version, order.sort, order.reversed, fq) {
-        order.apply(ui, cat.tracks.filter { ui.library.isLiked(it) }).filterBy(fq) { it.searchKey }
-    }
+    val all = remember(cat, ui.version) { cat.tracks.filter { ui.library.isLiked(it) } }
+    val sorted = remember(all, ui.version, order.sort, order.reversed, order.picked) { order.shown(ui, all) { it } }
+    val liked = remember(sorted, fq) { sorted.list.filterBy(fq) { it.searchKey } }
+    val source = if (order.picked.isEmpty()) "liked" else ""
     Column {
         FilterField(ui, q) { q = it }
         LazyColumn(contentPadding = listPadding()) {
             item {
                 ScreenTitle("Liked", plural(liked.size, "track"))
                 Box(Modifier.padding(horizontal = 20.dp)) {
-                    PlayButtons(ui, "liked", "Liked", liked, order = order, source = "liked")
+                    PlayButtons(ui, "liked", "Liked", liked, order = order, all = all, source = source)
                 }
+                Box(Modifier.padding(horizontal = 20.dp)) { GroupPills(sorted.groups, order.picked) { order.picked = it } }
             }
             if (liked.isEmpty()) item { Note(if (q.isBlank()) "No liked tracks yet" else "Nothing found for “${q.trim()}”") }
-            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked", source = "liked") }) }
+            itemsIndexed(liked, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(liked, i, name = "Liked", source = source) }) }
         }
     }
 }

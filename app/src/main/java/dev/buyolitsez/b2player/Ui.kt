@@ -42,15 +42,15 @@ enum class LibrarySection { Recent, Discover, Tracks, Albums, Artists, Genres, F
 /** Which tracks the queue (see [Ui.setQueueFilter]) and the library (see [Ui.libraryFilter]) keep. */
 enum class LikeFilter(val title: String) { All("All"), Liked("Liked"), NotLiked("Not liked") }
 
-enum class AlbumSort(val title: String) { Artist("By artist"), Recent("Recently added"), Liked("Recently liked"), Rating("By rating") }
+enum class AlbumSort(val title: String) { Artist("By artist"), Recent("Recently added"), Liked("Recently liked"), Rating("By rating"), Year("By year"), Random("Random") }
 
 enum class TrackSort(val title: String) {
-    Artist("By artist"), Recent("Recently added"), Liked("Recently liked"), Title("By title"), Album("By album"), Year("By year"), Length("By length"),
+    Artist("By artist"), Recent("Recently added"), Liked("Recently liked"), Title("By title"), Album("By album"), Year("By year"), Length("By length"), Random("Random"),
 }
 
 /** Orders a screen's tracks can be listed in, picked in its ⋯ menu; [Own] is the order of the album, playlist or folder. */
 enum class ListSort(val title: String) {
-    Own("Default"), Title("Title"), Artist("Artist"), Album("Album"), Year("Year"), Length("Length"), Added("Recently added"), Liked("Recently liked"),
+    Own("Default"), Title("Title"), Artist("Artist"), Album("Album"), Year("Year"), Length("Length"), Added("Recently added"), Liked("Recently liked"), Random("Random"),
 }
 
 sealed interface Screen {
@@ -271,6 +271,19 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
             }
         })
     }
+
+    val albumSort get() = AlbumSort.entries.firstOrNull { it.name == prefs.albumSort.value } ?: AlbumSort.Artist
+    private var seed = kotlin.random.Random.nextInt()
+    /** A new order for the lists sorted by "Random", made each time it is picked; until then it stays. */
+    fun reshuffle() { seed = kotlin.random.Random.nextInt(); version++ }
+    /** The place of a track or an album in the random order: its id and the seed, well mixed. */
+    fun randomPlace(id: String): Int {
+        val x = (id.hashCode() xor seed) * -0x61c88647
+        return (x xor (x ushr 15)) * -0x7a143595
+    }
+    /** The groups picked in Albums and in Tracks, such as decades by year; none shows all. */
+    val albumGroups get() = prefs.albumGroups.value.split('|').toSet()
+    val trackGroups get() = prefs.trackGroups.value.split('|').toSet()
 
     fun liked(t: Track): Boolean { version; return library.isLiked(t) }
     /** For "Recently liked": when [t] was liked, 0 for a like with no time known, -1 when it isn't liked. */
