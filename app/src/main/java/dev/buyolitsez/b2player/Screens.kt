@@ -1063,9 +1063,10 @@ fun HistoryScreen(ui: Ui, cat: Catalog) {
     }
 }
 
-private val clock = DateTimeFormatter.ofPattern("HH:mm")
+val clock: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-private fun dayLabel(day: LocalDate): String {
+/** "Today", "Yesterday", "Monday, 8 December". */
+fun dayLabel(day: LocalDate): String {
     val today = LocalDate.now()
     return when (day) {
         today -> "Today"

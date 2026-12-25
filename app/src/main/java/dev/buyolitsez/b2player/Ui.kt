@@ -63,6 +63,8 @@ sealed interface Screen {
     data object LikedView : Screen
     data object HistoryView : Screen
     data object ObsessionsView : Screen
+    /** A session of Recently played, see [SavedQueue.session]. */
+    data class SessionView(val session: Long) : Screen
     data class DiscoverView(val pick: Pick) : Screen
     data class SimilarView(val track: Track) : Screen
     data class SimilarAlbumsView(val album: Album) : Screen
