@@ -86,8 +86,11 @@ private fun similarPick(ui: Ui, cat: Catalog): Pair<Album, List<Track>>? {
     return produceState(ui.similarPick?.second, cat, day) {
         if (ui.similarPick?.first != cat to day) {
             val sound = ui.app.sound()
-            val pick = withContext(Dispatchers.Default) { sound?.let { soundsLike(cat, ui.app.history.all(), it, System.currentTimeMillis(), day) } }
-            ui.similarPick = (cat to day) to pick
+            // Without sound.bin, which may still be on its way, the next opening tries again.
+            if (sound != null) {
+                val pick = withContext(Dispatchers.Default) { soundsLike(cat, ui.app.history.all(), sound, System.currentTimeMillis(), day) }
+                ui.similarPick = (cat to day) to pick
+            }
         }
         value = ui.similarPick?.second
     }.value
