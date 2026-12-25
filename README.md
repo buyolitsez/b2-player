@@ -135,7 +135,8 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
   where it sounds. Play on any of them goes on with it however long ago it paused; a new album, playlist or track
   started on the phone plays where music plays now (the computer that plays, else the phone), one started in cmus
   stops the device that played. A new start ends the session: it goes to `state/sessions.json`, Library → Recent,
-  with its name, the device and where it stopped. A tap goes on from there; a queue longer than the 1000 tracks kept
+  with its name, the device and where it stopped. A row shows the artists and the next tracks, its button the whole
+  queue. A tap goes on from there; a queue longer than the 1000 tracks kept
   (the shuffled library) is built again from its album, playlist, likes or library.
 
 - Playlists, `.m3u` import (e.g. from Musicolet): tracks are matched by file name and folder, then by `#EXTINF` "artist - title".
