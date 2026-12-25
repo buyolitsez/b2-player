@@ -549,8 +549,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     /** The last picks of Discover. */
     var suggestions: Suggestions? = null
-    /** The last [soundsLike], with the catalog and the day it is for. */
-    var similarPick: Pair<Pair<Catalog, Long>, Pair<Album, List<Track>>?>? = null
+    /** The last [SoundPicks], with the catalog and the day it is for. */
+    var soundPicks: Pair<Pair<Catalog, Long>, SoundPicks>? = null
 
     fun loadRecent() = scope.launch {
         runCatching { withContext(Dispatchers.IO) { app.sessions.load() } }
