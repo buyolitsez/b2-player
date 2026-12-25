@@ -33,9 +33,15 @@ import java.time.LocalDate
 @Composable
 fun DiscoverTab(ui: Ui, cat: Catalog) {
     val day = LocalDate.now().toEpochDay()
-    val s = rememberInBackground(cat, ui.version, day) {
-        suggest(cat, ui.app.history.all(), ui.library::isLiked, { ui.app.ratings.get(it.id) }, System.currentTimeMillis(), day)
+    // Worked out off the main thread, the first time too: it goes through the library and the whole history.
+    // Coming back shows the last picks at once.
+    val picks by produceState(ui.suggestions, cat, ui.version, day) {
+        value = withContext(Dispatchers.Default) {
+            suggest(cat, ui.app.history.all(), ui.library::isLiked, { ui.app.ratings.get(it.id) }, System.currentTimeMillis(), day)
+        }
+        ui.suggestions = value
     }
+    val s = picks ?: return
     LazyColumn(contentPadding = listPadding()) {
         if (s.fresh.isEmpty() && s.loved.isEmpty() && s.unheard.isEmpty() && s.likes.isEmpty()) item { Note("Nothing to suggest today") }
         albums(ui, "New, not played yet", s.fresh)
