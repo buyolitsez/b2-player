@@ -3,7 +3,8 @@
 
 The whole track goes in 10 s pieces through two models that turn audio into a vector: CLAP and Discogs-EffNet,
 taught to tell artists apart. The mean of the pieces is the track's vector, and tracks that sound alike have
-vectors close to each other. The two together find more tracks of the same artist on other albums than either alone.
+vectors close to each other. The two together find more tracks of the same artist on other albums than either alone,
+and more still when weighted by how much the library's own artists vary from album to album (see weights).
 OUT/sound-full.bin holds them all: a line of JSON {"dim": N, "ids": [track ids as in the app]}, then N signed
 bytes per track, CLAP's half first. OUT/sound.bin, the one for the app, is the same with the 64 numbers that say the most.
 
@@ -62,14 +63,34 @@ def save(path, vectors):
     os.replace(path + ".tmp", path)
 
 
-def shorter(vectors, dim):
-    """The vectors turned so that their first [dim] numbers (principal components) keep nearly all of the closeness."""
+def shorter(vectors, dim, albums):
+    """The vectors weighted for this library and turned so that their first [dim] numbers (principal components)
+    keep nearly all of the closeness."""
     ids = list(vectors)
     v = np.stack([vectors[i] for i in ids]).astype(np.float32)
     # each model counts the same; without the mean of the library, which all tracks share, they differ more
     v = np.hstack([unit(half - half.mean(axis=0)) for half in (unit(v[:, :HALF]), unit(v[:, HALF:]))])
+    v = unit(v @ weights(v, ids, albums))
+    v -= v.mean(axis=0)
     v = v @ np.linalg.eigh(v.T @ v)[1][:, ::-1][:, :dim]
     return dict(zip(ids, as_bytes(v)))
+
+
+def weights(v, ids, albums):
+    """Turns vectors so that a direction in which albums of one artist differ (a recording, not a style) counts less."""
+    at = {i: n for n, i in enumerate(ids)}
+    artists = collections.defaultdict(list)
+    for al in albums:
+        rows = [at[i] for i in map(track_id, al["tracks"]) if i in at]
+        if len(rows) >= 3 and not al["artist"].lower().startswith("various"):
+            artists[al["artist"].strip().lower()].append(v[rows])
+    spread = [np.zeros((v.shape[1], v.shape[1]), np.float32)]
+    for own in artists.values():
+        if len(own) >= 2:
+            mean = np.mean([x.mean(axis=0) for x in own], axis=0)
+            spread.append(sum((x - mean).T @ (x - mean) / len(x) for x in own) / (len(own) - 1))
+    values, directions = np.linalg.eigh(np.mean(spread, axis=0))
+    return directions / np.sqrt(values + 0.01 * values.max()) if len(spread) > 1 else np.eye(v.shape[1], dtype=np.float32)
 
 
 def unit(v):
@@ -146,6 +167,8 @@ class Clap:
             for i in range(0, len(x), 32):
                 v = self.model.get_audio_features(input_features=self.torch.from_numpy(x[i:i + 32]).to(self.device))
                 out.append(getattr(v, "pooler_output", v).float().cpu().numpy())  # transformers 5 returns an output object
+        if self.device == "mps":
+            self.torch.mps.empty_cache()  # grows to gigabytes on tracks of different lengths
         return unit(np.concatenate(out)).mean(axis=0)
 
 
@@ -160,7 +183,8 @@ def main():
     a = ap.parse_args()
 
     with gzip.open(a.catalog, "rt", encoding="utf-8") as fh:
-        tracks = {track_id(t): t for al in json.load(fh)["albums"] for t in al["tracks"]}
+        albums = json.load(fh)["albums"]
+    tracks = {track_id(t): t for al in albums for t in al["tracks"]}
     out = os.path.join(a.out, "sound-full.bin")
     vectors = {i: v for i, v in load(out).items() if i in tracks}
     todo = [i for i in tracks if i not in vectors and tracks[i]["duration"] >= 5][:a.limit]
@@ -169,7 +193,7 @@ def main():
         analyze(todo, tracks, vectors, a, out)
     if vectors:
         save(out, vectors)
-        save(os.path.join(a.out, "sound.bin"), shorter(vectors, 64))
+        save(os.path.join(a.out, "sound.bin"), shorter(vectors, 64, albums))
 
 
 def analyze(todo, tracks, vectors, a, out):
