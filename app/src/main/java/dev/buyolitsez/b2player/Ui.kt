@@ -63,6 +63,7 @@ sealed interface Screen {
     data object LikedView : Screen
     data object HistoryView : Screen
     data object ObsessionsView : Screen
+    data class DiscoverView(val pick: Pick) : Screen
     data class SimilarView(val track: Track) : Screen
     data object Downloads : Screen
     data object EqualizerView : Screen
@@ -531,6 +532,8 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
 
     /** The last picks of Discover. */
     var suggestions: Suggestions? = null
+    /** The last [soundsLike], with the catalog and the day it is for. */
+    var similarPick: Pair<Pair<Catalog, Long>, Pair<Album, List<Track>>?>? = null
 
     fun loadRecent() = scope.launch {
         runCatching { withContext(Dispatchers.IO) { app.sessions.load() } }

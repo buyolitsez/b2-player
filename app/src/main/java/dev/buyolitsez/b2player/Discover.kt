@@ -1,83 +1,202 @@
 package dev.buyolitsez.b2player
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.util.Locale
 
-/** The Discover section of the Library: music that is there but hasn't been played lately, new picks every day. */
+/** The lists of Discover, in the order of the screen. */
+enum class Pick(val title: String) {
+    Fresh("New, not played yet"),
+    Started("Started, not finished"),
+    Loved("Rated 8 and up, not played lately"),
+    Unheard("Unheard, by artists you rated high"),
+    Others("Unheard, by other artists"),
+    Likes("Liked, not played lately"),
+    Similar("Sounds like"),
+}
+
+private fun Suggestions.albums(p: Pick) = when (p) {
+    Pick.Fresh -> fresh
+    Pick.Started -> started
+    Pick.Loved -> loved
+    Pick.Unheard -> unheard
+    Pick.Others -> others
+    Pick.Likes, Pick.Similar -> emptyList()
+}
+
+/**
+ * Worked out off the main thread, the first time too: it goes through the library and the whole history.
+ * Coming back shows the last picks at once.
+ */
 @UnstableApi
 @Composable
-fun DiscoverTab(ui: Ui, cat: Catalog) {
+private fun suggestions(ui: Ui, cat: Catalog): Suggestions? {
     val day = LocalDate.now().toEpochDay()
-    // Worked out off the main thread, the first time too: it goes through the library and the whole history.
-    // Coming back shows the last picks at once.
-    val picks by produceState(ui.suggestions, cat, ui.version, day) {
+    return produceState(ui.suggestions, cat, ui.version, day) {
         value = withContext(Dispatchers.Default) {
             suggest(cat, ui.app.history.all(), ui.library::isLiked, { ui.app.ratings.get(it.id) }, System.currentTimeMillis(), day)
         }
         ui.suggestions = value
-    }
-    val s = picks ?: return
-    LazyColumn(contentPadding = listPadding()) {
-        if (s.fresh.isEmpty() && s.loved.isEmpty() && s.unheard.isEmpty() && s.likes.isEmpty()) item { Note("Nothing to suggest today") }
-        albums(ui, "New, not played yet", s.fresh)
-        albums(ui, "Rated 8 and up, not played lately", s.loved)
-        albums(ui, "Unheard, by artists you rated high", s.unheard)
-        if (s.likes.isNotEmpty()) item(key = "likes") {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) { SectionTitle("Liked, not played lately") }
-                Text("Play all", Modifier.clickable { ui.play(s.likes, name = LIKES) }.padding(20.dp, 6.dp),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    }.value
+}
+
+/** [soundsLike] on its own, so the other lists don't wait for sound.bin. It stays as it is while the app runs that day. */
+@UnstableApi
+@Composable
+private fun similarPick(ui: Ui, cat: Catalog): Pair<Album, List<Track>>? {
+    val day = LocalDate.now().toEpochDay()
+    return produceState(ui.similarPick?.second, cat, day) {
+        if (ui.similarPick?.first != cat to day) {
+            val sound = ui.app.sound()
+            // Without sound.bin, which may still be on its way, the next opening tries again.
+            if (sound != null) {
+                val pick = withContext(Dispatchers.Default) { soundsLike(cat, ui.app.history.all(), sound, System.currentTimeMillis(), day) }
+                ui.similarPick = (cat to day) to pick
             }
         }
-        itemsIndexed(s.likes, key = { _, t -> t.id }) { i, t ->
-            TrackRow(ui, t, showCover = true, onClick = { ui.play(s.likes, i, name = LIKES) })
+        value = ui.similarPick?.second
+    }.value
+}
+
+/** The Discover section of the Library: music that is there but hasn't been played lately, in another order every day. */
+@UnstableApi
+@Composable
+fun DiscoverTab(ui: Ui, cat: Catalog) {
+    val s = suggestions(ui, cat) ?: return
+    val similar = similarPick(ui, cat)
+    LazyColumn(contentPadding = listPadding()) {
+        if (Pick.entries.all { s.albums(it).isEmpty() } && s.likes.isEmpty() && similar == null) item { Note("Nothing to suggest today") }
+        Pick.entries.forEach { p ->
+            val albums = s.albums(p)
+            if (albums.isNotEmpty()) item(key = p) { AlbumsRow(ui, p, albums) }
+        }
+        tracks(ui, Pick.Likes, Pick.Likes.title, LIKES, s.likes)
+        if (similar != null) "Sounds like ${similar.first.title}".let { tracks(ui, Pick.Similar, it, it, similar.second) }
+    }
+}
+
+/** The whole list of a section of Discover. */
+@UnstableApi
+@Composable
+fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
+    val s = suggestions(ui, cat) ?: return
+    var q by rememberSaveable { mutableStateOf("") }
+    val fq = remember(q) { Query(q) }
+    val nothing = if (q.isBlank()) "Nothing here today" else "Nothing found for “${q.trim()}”"
+    Column {
+        FilterField(ui, q) { q = it }
+        if (pick == Pick.Likes || pick == Pick.Similar) {
+            val similar = similarPick(ui, cat)
+            val title = if (pick == Pick.Likes) pick.title else "${pick.title} ${similar?.first?.title.orEmpty()}"
+            val name = if (pick == Pick.Likes) LIKES else title
+            val all = if (pick == Pick.Likes) s.likes else similar?.second.orEmpty()
+            val order = rememberTrackListOrder()
+            val shown = remember(all, fq, order.sort, order.reversed, ui.version) { order.apply(ui, all).filterBy(fq) { it.searchKey } }
+            LazyColumn(contentPadding = listPadding()) {
+                item {
+                    ScreenTitle(title)
+                    Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, "discover:$pick", name, shown, count = true, order = order) }
+                }
+                if (shown.isEmpty()) item { Note(nothing) }
+                itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }) }
+            }
+        } else {
+            val albums = s.albums(pick)
+            val shown = remember(albums, fq) { albums.filterBy(fq) { it.searchKey } }
+            val tracks = remember(shown) { shown.flatMap { it.tracks } }
+            AlbumGrid(ui, shown, nothing, header = {
+                Column {
+                    ScreenTitle(pick.title, modifier = Modifier)
+                    Text(plural(shown.size, "album"), style = MaterialTheme.typography.bodyMedium, color = Muted)
+                    PlayButtons(ui, "discover:$pick", pick.title, tracks, count = true)
+                }
+            })
         }
     }
 }
 
 /** The queue's name in Recently played. */
 private const val LIKES = "Forgotten likes"
+private const val ROW = 12
+private const val TRACKS = 5
 
-/** A row of covers to scroll sideways, under a title. */
+/** The title of a section; a tap opens its whole list. */
 @UnstableApi
-private fun LazyListScope.albums(ui: Ui, title: String, list: List<Album>) {
-    if (list.isEmpty()) return
-    item(key = title) {
-        SectionTitle(title)
-        LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(list, key = { it.id }) { a ->
-                Column(Modifier.width(132.dp).clickable { ui.open(Screen.AlbumView(a)) }) {
-                    Cover(ui, a.cover, 132.dp)
-                    Text(a.title, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                    Text(a.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
+@Composable
+private fun PickTitle(ui: Ui, pick: Pick, title: String, count: Int, play: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 16.dp).clickable { ui.open(Screen.DiscoverView(pick)) }.padding(start = 20.dp, end = 12.dp).height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            Text("%,d".format(Locale.ENGLISH, count), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Show all", tint = Muted)
+        }
+        if (play != null) SmallIcon(Icons.Default.PlayArrow, MaterialTheme.colorScheme.primary, 24.dp, description = "Play all", onClick = play)
+    }
+}
+
+/** A row of covers to scroll sideways; one that doesn't have them all ends with a tile that opens the whole list. */
+@UnstableApi
+@Composable
+private fun AlbumsRow(ui: Ui, pick: Pick, albums: List<Album>) = Column {
+    PickTitle(ui, pick, pick.title, albums.size)
+    LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(albums.take(ROW), key = { it.id }) { AlbumCard(ui, it, it.artist, Modifier.width(132.dp)) }
+        if (albums.size > ROW) item {
+            Box(Modifier.size(132.dp).clip(RoundedCornerShape(6.dp)).background(Gray2).clickable { ui.open(Screen.DiscoverView(pick)) }, Alignment.Center) {
+                Text("Show all", style = MaterialTheme.typography.labelLarge)
             }
         }
+    }
+}
+
+/** The first tracks of a list under its title; a tap on one plays the whole list from it, as [name]. */
+@UnstableApi
+private fun LazyListScope.tracks(ui: Ui, pick: Pick, title: String, name: String, list: List<Track>) {
+    if (list.isEmpty()) return
+    item(key = pick) { PickTitle(ui, pick, title, list.size) { ui.play(list, name = name) } }
+    itemsIndexed(list.take(TRACKS), key = { _, t -> "$pick ${t.id}" }) { i, t ->
+        TrackRow(ui, t, showCover = true, onClick = { ui.play(list, i, name = name) })
     }
 }
 

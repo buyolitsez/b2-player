@@ -520,17 +520,7 @@ fun AlbumGrid(ui: Ui, albums: List<Album>, empty: String, header: (@Composable (
             if (header != null) item(span = { GridItemSpan(cols) }) { header() }
             if (albums.isEmpty()) item(span = { GridItemSpan(cols) }) { Text(empty, color = Muted) }
             items(albums, key = { it.id }) { a ->
-                Column(Modifier.clickable { ui.open(Screen.AlbumView(a)) }) {
-                    Box(contentAlignment = Alignment.BottomEnd) {
-                        Cover(ui, a.cover, null, Modifier.fillMaxWidth())
-                        ui.rating(a)?.let { r ->
-                            Text(formatRating(r), Modifier.padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 5.dp),
-                                style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    Text(a.title, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                    Text(if (showArtist) a.artist else a.year?.toString() ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
-                }
+                AlbumCard(ui, a, if (showArtist) a.artist else a.year?.toString() ?: "")
             }
         }
         FastScroller(albums.size, { state.firstVisibleItemIndex }, { state.scrollToItem(it) }, { label?.invoke(albums[it]) }, offset)
@@ -542,6 +532,23 @@ fun AlbumGrid(ui: Ui, albums: List<Album>, empty: String, header: (@Composable (
             items(albums, key = { it.id }) { AlbumRow(ui, it, if (showArtist) null else it.year?.toString() ?: "") }
         }
         FastScroller(albums.size, { state.firstVisibleItemIndex }, { state.scrollToItem(it) }, { label?.invoke(albums[it]) }, offset)
+    }
+}
+
+/** An album as its cover with the rating on it and the title under it, as wide as [modifier] lets it be. */
+@UnstableApi
+@Composable
+fun AlbumCard(ui: Ui, a: Album, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier.clickable { ui.open(Screen.AlbumView(a)) }) {
+        Box(contentAlignment = Alignment.BottomEnd) {
+            Cover(ui, a.cover, null, Modifier.fillMaxWidth())
+            ui.rating(a)?.let { r ->
+                Text(formatRating(r), Modifier.padding(4.dp).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.7f)).padding(horizontal = 5.dp),
+                    style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        Text(a.title, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+        Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
     }
 }
 
