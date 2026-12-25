@@ -27,7 +27,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -48,12 +47,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -484,32 +479,34 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             else -> when (ui.tab) {
                                 Tab.Library -> Column {
                                     Row(Modifier.padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        val chips = rememberScrollState()
                                         Row(
-                                            // Chips that don't fit fade out at the edge instead of being cut off by the buttons.
-                                            Modifier.weight(1f).graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
-                                                drawContent()
-                                                val w = 40.dp.toPx()
-                                                if (chips.canScrollForward) drawRect(Brush.horizontalGradient(listOf(UiColor.Black, UiColor.Transparent), size.width - w, size.width), blendMode = BlendMode.DstIn)
-                                                if (chips.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(UiColor.Transparent, UiColor.Black), 0f, w), blendMode = BlendMode.DstIn)
-                                            }.horizontalScroll(chips).padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                            Modifier.weight(1f).fadingScroll(rememberScrollState()).padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) { LibrarySection.entries.forEach { SectionChip(ui, it) } }
-                                        // What the open view lists, with its sort and period, in order or shuffled.
+                                        // What the open view lists, with its sort, period and picked groups, in order or shuffled.
                                         fun shown() = when (ui.section) {
-                                            LibrarySection.Albums -> sortAlbums(ui, c.albums).flatMap { it.tracks }
-                                            LibrarySection.Tracks -> sortTracks(ui, c.tracks)
+                                            LibrarySection.Albums -> shownAlbums(ui, c.albums).list.flatMap { it.tracks }
+                                            LibrarySection.Tracks -> shownTracks(ui, c.tracks).list
                                             else -> c.tracks
                                         }
                                         // the whole library, or all liked tracks, can be built again for Recently played
-                                        val source = when (ui.libraryFilter) { LikeFilter.All -> "library"; LikeFilter.Liked -> "liked"; else -> "" }
+                                        fun playShown(shuffled: Boolean) {
+                                            val tracks = shown()
+                                            val source = when {
+                                                tracks.size < c.tracks.size -> ""
+                                                ui.libraryFilter == LikeFilter.All -> "library"
+                                                ui.libraryFilter == LikeFilter.Liked -> "liked"
+                                                else -> ""
+                                            }
+                                            ui.play(tracks, shuffled = shuffled, name = "All ${ui.section.name.lowercase()}", source = source)
+                                        }
                                         if (ui.section != LibrarySection.Recent && ui.section != LibrarySection.Discover) {
                                             SmallIcon(Icons.Default.Shuffle, MaterialTheme.colorScheme.onSurface, 24.dp) {
-                                                ui.play(shown(), shuffled = true, name = "All ${ui.section.name.lowercase()}", source = source)
+                                                playShown(shuffled = true)
                                             }
                                             Box(
                                                 Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-                                                    .clickable { ui.play(shown(), name = "All ${ui.section.name.lowercase()}", source = source) },
+                                                    .clickable { playShown(shuffled = false) },
                                                 Alignment.Center,
                                             ) { Icon(Icons.Default.PlayArrow, "Play all", Modifier.size(24.dp), tint = UiColor.Black) }
                                         }
