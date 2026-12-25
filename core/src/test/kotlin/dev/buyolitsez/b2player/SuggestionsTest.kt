@@ -12,8 +12,8 @@ class SuggestionsTest {
             a.tracks = (1..4).map { Track("$id/$it", "$it", artist, a, it, null, 200.0, null, 1, false) }
         }
 
-    /** The guess follows the ratings of what sounds close, not just closeness to something rated high. */
-    @Test fun mightLikeGoesByTheRatingsAround() {
+    /** The guess goes up towards what was rated high and down towards what was rated low. */
+    @Test fun mightLikeLearnsFromTheRatings() {
         val sounds = mapOf("loved" to (100 to 0), "hated" to (0 to 100), "like loved" to (100 to 20), "like hated" to (20 to 100),
             "same artist" to (100 to 0), "played" to (100 to 1))
         val cat = Catalog(sounds.keys.map { album(it, if (it == "same artist") "LOVED" else it) }.onEach { a ->
