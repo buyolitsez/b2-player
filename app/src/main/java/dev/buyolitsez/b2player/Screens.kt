@@ -56,9 +56,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import sh.calvin.reorderable.ReorderableCollectionItemScope
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
 
 // ---------------- library tabs ----------------
 
@@ -867,13 +864,16 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
     if (p == null) { Placeholder("Playlist was deleted"); return }
     // Tracks are kept in the order they were added; the newest are shown first, so edits work on the reversed list.
     val tracks = remember(p, cat) { ui.playlistTracks(p, cat).asReversed() }
-    val keys = remember(tracks) { stableKeys(tracks.map { it.id }) }
+    val ids = remember(tracks) { tracks.map { it.id } }
+    // Where each row stands in the playlist, which also keeps tracks that are not in the catalog.
+    val places = remember(p, cat) { p.trackIds.asReversed().withIndex().filter { it.value in cat.byId }.map { it.index } }
+    val keys = remember(ids) { stableKeys(ids) }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     fun edit(f: MutableList<String>.() -> Unit) = ui.editPlaylist(id) { pl -> pl.copy(trackIds = pl.trackIds.reversed().toMutableList().apply(f).reversed()) }
-    val reorder = rememberReorderableLazyListState(listState) { from, to -> edit { add(to.index - 1, removeAt(from.index - 1)) } }
-    fun dropAt(i: Int): Unit = edit { removeAt(i) }
+    val dragging = rememberRowDrag(listState, ids, LocalListBottom.current) { from, to -> edit { add(places[to], removeAt(places[from])) } }
+    fun dropAt(i: Int): Unit = edit { removeAt(places[i]) }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
     // Rows keep their playlist index so remove works on the filtered list; dragging is off while filtering.
@@ -889,35 +889,39 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
     // Some groups of a playlist can't be built again from the playlist.
     val source = if (order.picked.isEmpty()) "playlist:$id" else ""
     val shownTracks = remember(shown) { shown.map { tracks[it] } }
+    val row = @Composable { pos: Int ->
+        val i = shown[pos]
+        TrackRow(
+            ui, tracks[i], showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = source) },
+            // Long press on the row selects it, so only the handle drags.
+            dragHandle = if (drag) ({ DragHandle(Modifier.dragRow(dragging, i, keys[i])) }) else null,
+            onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
+            extraMenu = { close -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline, close) { dropAt(i) } },
+        )
+    }
     Column {
         FilterField(ui, q) { q = it }
-        LazyColumn(state = listState, contentPadding = listPadding()) {
-            // One header item: the reorder callback counts track rows from index 1.
-            item(key = "header") {
-                Column {
-                    ScreenTitle(p.name, "${plural(counted.size, "track")} · ${formatLong(counted.sumOf { it.duration })}")
-                    Box(Modifier.padding(horizontal = 20.dp)) {
-                        PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, all = tracks, source = source, menu = { close ->
-                            DropdownMenuItem({ Text("Rename") }, { close(); renaming = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
-                            DropdownMenuItem({ Text("Delete") }, { close(); confirmDelete = true }, leadingIcon = { Icon(Icons.Default.Delete, null) })
-                        })
+        Box {
+            LazyColumn(state = listState, contentPadding = listPadding()) {
+                item(key = "header") {
+                    Column {
+                        ScreenTitle(p.name, "${plural(counted.size, "track")} · ${formatLong(counted.sumOf { it.duration })}")
+                        Box(Modifier.padding(horizontal = 20.dp)) {
+                            PlayButtons(ui, "playlist:$id", p.name, shownTracks, order = order, all = tracks, source = source, menu = { close ->
+                                DropdownMenuItem({ Text("Rename") }, { close(); renaming = true }, leadingIcon = { Icon(Icons.Default.Edit, null) })
+                                DropdownMenuItem({ Text("Delete") }, { close(); confirmDelete = true }, leadingIcon = { Icon(Icons.Default.Delete, null) })
+                            })
+                        }
+                        Box(Modifier.padding(horizontal = 20.dp)) { GroupPills(sorted.groups, order.picked) { order.picked = it } }
                     }
-                    Box(Modifier.padding(horizontal = 20.dp)) { GroupPills(sorted.groups, order.picked) { order.picked = it } }
+                }
+                if (shown.isEmpty()) item { Note(if (tracks.isEmpty()) "No tracks yet. “Add to playlist” is in the menu of every track" else whyEmpty(ui, q, "")) }
+                items(shown.size, key = { keys[shown[dragging.rowAt(it)]] }) { place ->
+                    val pos = dragging.rowAt(place)
+                    DragPlace(dragging, pos) { row(pos) }
                 }
             }
-            if (shown.isEmpty()) item { Note(if (tracks.isEmpty()) "No tracks yet. “Add to playlist” is in the menu of every track" else whyEmpty(ui, q, "")) }
-            itemsIndexed(shown, key = { _, i -> keys[i] }) { pos, i ->
-                val t = tracks[i]
-                ReorderableItem(reorder, key = keys[i], enabled = drag) {
-                    TrackRow(
-                        ui, t, showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = source) },
-                        // Long press on the row selects it, so only the handle drags.
-                        dragHandle = if (drag) ({ DragHandle(Modifier.draggableHandle()) }) else null,
-                        onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
-                        extraMenu = { close -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline, close) { dropAt(i) } },
-                    )
-                }
-            }
+            DraggedRow(dragging) { row(it) }
         }
     }
     if (renaming) NameDialog("Rename playlist", p.name, { renaming = false }) { n -> ui.editPlaylist(id) { it.copy(name = n.trim()) } }
@@ -930,19 +934,12 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
 }
 
 /**
- * List keys that stay with an item when it moves (an index in the key breaks dragging after the
- * first step); repeated ids get "#2", "#3"… so keys stay unique.
+ * List keys that stay with an item when it moves (with an index in the key the row would
+ * be taken for another one); repeated ids get "#2", "#3"… so keys stay unique.
  */
 fun stableKeys(ids: List<String>): List<String> {
     val seen = HashMap<String, Int>()
     return ids.map { id -> val n = seen.merge(id, 1, Int::plus)!!; if (n == 1) id else "$id#$n" }
-}
-
-/** Long press anywhere on a row picks it up for dragging, with a buzz so it is clear the row is held. */
-@Composable
-fun ReorderableCollectionItemScope.longPressDrag(): Modifier {
-    val haptic = LocalHapticFeedback.current
-    return Modifier.longPressDraggableHandle(onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) })
 }
 
 val DragHandleWidth = 40.dp

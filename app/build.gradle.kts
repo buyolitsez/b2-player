@@ -61,7 +61,6 @@ dependencies {
     implementation("androidx.media3:media3-database:$media3")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1") // ALAC and other codecs the phone lacks
     implementation("androidx.work:work-runtime-ktx:2.12.0")
-    implementation("sh.calvin.reorderable:reorderable:3.1.0")
     implementation("androidx.palette:palette:1.1.0")
     implementation("dev.chrisbanes.haze:haze-android:1.7.3") // blur behind the mini player and tabs
     implementation("androidx.activity:activity-compose:1.13.0")

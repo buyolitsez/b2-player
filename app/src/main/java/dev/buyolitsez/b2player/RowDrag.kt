@@ -2,24 +2,39 @@ package dev.buyolitsez.b2player
 
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
- * Dragging a row of the queue. The row leaves an empty place in the list, and its picture is drawn over the list
- * under the finger. Near an edge the list scrolls a bit on every frame, and the empty place follows the picture.
- * The queue itself changes once, when the row is let go: with the whole library queued every change is slow.
+ * Dragging a row of a list, in the queue and in playlists. The row leaves an empty place in the list ([DragPlace]), and
+ * its picture is drawn over the list under the finger ([DraggedRow]). Near an edge the list scrolls a bit on every frame,
+ * and the empty place follows the picture. [onMove] is called once, when the row is let go: with the whole library
+ * queued every change is slow. The last [bottom] px of the list are covered by the bars.
  */
-class QueueDrag(private val list: LazyListState, private val scope: CoroutineScope, private val maxSpeed: Float, private val onMove: (from: Int, to: Int) -> Unit) {
-    /** The held row's index in the queue, -1 when none is held, and the place it is over. */
+class RowDrag(
+    private val list: LazyListState, private val scope: CoroutineScope, private val maxSpeed: Float, private val bottom: Float,
+    private val onMove: (from: Int, to: Int) -> Unit,
+) {
+    /** The held row's index, -1 when none is held, and the place it is over. */
     var from by mutableIntStateOf(-1)
         private set
     private var to by mutableIntStateOf(-1)
@@ -37,9 +52,10 @@ class QueueDrag(private val list: LazyListState, private val scope: CoroutineSco
     private var lowest = 0f
     private var edgeTime = 0f
 
+    private val end get() = list.layoutInfo.viewportSize.height - bottom
     private fun held() = list.layoutInfo.visibleItemsInfo.find { it.key == key }
 
-    /** The index in the queue of the row shown at [place]. */
+    /** The index of the row shown at [place]. */
     fun rowAt(place: Int) = when {
         from < 0 -> place
         place == to -> from
@@ -60,16 +76,16 @@ class QueueDrag(private val list: LazyListState, private val scope: CoroutineSco
         if (!pulled) return
         finger += dy
         highest = minOf(highest, finger); lowest = maxOf(lowest, finger)
-        top = finger.coerceIn(0f, (list.layoutInfo.viewportSize.height - height).toFloat().coerceAtLeast(0f))
+        top = finger.coerceIn(0f, (end - height).coerceAtLeast(0f))
     }
 
     /** One frame, [s] seconds after the last one: scrolls near an edge and moves the empty place under the picture. */
     fun frame(s: Float, rows: Int) {
         // From 0 a row away from the edge to 1 at it. A row picked up there scrolls only once it is pulled to the edge.
         val up = minOf(height - finger, lowest - finger) / height
-        val down = minOf(finger + 2 * height - list.layoutInfo.viewportSize.height, finger - highest) / height
+        val down = minOf(finger + 2 * height - end, finger - highest) / height
         val pull = if (up > down) -up.coerceIn(0f, 1f) else down.coerceIn(0f, 1f)
-        // Held at the edge for longer than a second, the list speeds up, to get through a long queue.
+        // Held at the edge for longer than a second, the list speeds up, to get through a long list.
         edgeTime = if (pull == 0f) 0f else edgeTime + s
         if (pull != 0f) list.dispatchRawDelta(pull * maxSpeed * edgeTime.coerceIn(1f, 4f) * s)
 
@@ -98,12 +114,15 @@ class QueueDrag(private val list: LazyListState, private val scope: CoroutineSco
     }
 }
 
-/** [ids] is the queue: when it changes by itself, the row is let go where it was. */
+/** [ids] are the rows: when they change by themselves, the row is let go where it was. */
 @Composable
-fun rememberQueueDrag(list: LazyListState, ids: List<String>, onMove: (from: Int, to: Int) -> Unit): QueueDrag {
+fun rememberRowDrag(list: LazyListState, ids: List<String>, bottom: Dp = 0.dp, onMove: (from: Int, to: Int) -> Unit): RowDrag {
     val scope = rememberCoroutineScope()
-    val speed = with(LocalDensity.current) { 750.dp.toPx() }
-    val drag = remember(ids) { QueueDrag(list, scope, speed, onMove) }
+    val density = LocalDensity.current
+    val latest by rememberUpdatedState(ids)
+    val drag = remember(ids, bottom) {
+        with(density) { RowDrag(list, scope, 750.dp.toPx(), bottom.toPx()) { from, to -> if (latest == ids) onMove(from, to) } }
+    }
     LaunchedEffect(drag, drag.pulled) {
         var last = withFrameNanos { it }
         while (drag.pulled) withFrameNanos { now ->
@@ -114,13 +133,24 @@ fun rememberQueueDrag(list: LazyListState, ids: List<String>, onMove: (from: Int
     return drag
 }
 
-/** Takes the row [row] as soon as the finger moves, for its handle. */
-fun Modifier.dragQueueRow(drag: QueueDrag, row: Int, key: Any) = pointerInput(drag, row) {
+/** A row in the list: invisible while it is held, and the others slide to make room for it. */
+@Composable
+fun LazyItemScope.DragPlace(drag: RowDrag, row: Int, content: @Composable () -> Unit) =
+    Box(if (row == drag.from) Modifier.alpha(0f) else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) { content() }
+
+/** The picture of the held row; goes over the list, in a Box with it. */
+@Composable
+fun DraggedRow(drag: RowDrag, content: @Composable (row: Int) -> Unit) {
+    if (drag.from >= 0) Box(Modifier.offset { IntOffset(0, drag.top.roundToInt()) }.shadow(8.dp).background(Gray2)) { content(drag.from) }
+}
+
+/** Takes the row [row] as soon as the finger moves, for its handle. The row under it gets no tap or long press, which would stop the drag. */
+fun Modifier.dragRow(drag: RowDrag, row: Int, key: Any) = pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.pointerInput(drag, row) {
     detectVerticalDragGestures({ drag.start(row, key) }, { drag.stop() }, { drag.stop() }) { change, dy -> change.consume(); drag.drag(dy) }
 }
 
 /** Takes the row [row] by a long press anywhere but its handle; [onStart] gives the buzz that says it is held. */
-fun Modifier.longPressDragQueueRow(drag: QueueDrag, row: Int, key: Any, onStart: () -> Unit) = pointerInput(drag, row) {
+fun Modifier.longPressDragRow(drag: RowDrag, row: Int, key: Any, onStart: () -> Unit) = pointerInput(drag, row) {
     var held = false
     fun stop() { if (held) drag.stop() }
     detectDragGesturesAfterLongPress({ held = it.x > DragHandleWidth.toPx(); if (held) { onStart(); drag.start(row, key) } }, ::stop, ::stop) { change, d ->
