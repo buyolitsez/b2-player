@@ -61,10 +61,11 @@ class AddAlbums(private val ui: Ui) {
     class Torrent(val id: String, val name: String, val files: List<TorrentFile>)
     class Album(val name: String, val target: String?, val note: String)
     class Plan(val id: String, val albums: List<Album>)
-    /** Broken text in a tag of a downloaded album, what it should be, and how many files have it. */
-    class BrokenTag(val album: String, val tag: String, val old: String, val new: String, val files: Int)
-    /** [broken] isn't empty while the download waits for the answer whether to fix these tags. */
-    class Download(val id: String, val source: String, val albums: List<String>, val status: String, val broken: List<BrokenTag>) {
+    /** A wrong tag of a downloaded album (empty if it is missing), what it should be, and how many files have it. */
+    class WrongTag(val album: String, val tag: String, val old: String, val new: String, val files: Int)
+    /** While the download waits for the answer about its tags, [wrong] are the ones it can fix and [notes] tell of those only Picard can. */
+    class Download(val id: String, val source: String, val albums: List<String>, val status: String, val wrong: List<WrongTag>, val notes: List<String>) {
+        val asks get() = wrong.isNotEmpty() || notes.isNotEmpty()
         val ended get() = status.startsWith("done") || status.startsWith("error") || status.startsWith("stopped")
         val title get() = albums.joinToString { it.substringAfter('/') }
     }
@@ -148,14 +149,14 @@ class AddAlbums(private val ui: Ui) {
         downloads = now
     }
 
-    /** The download whose broken tags are shown. */
+    /** The download whose wrong tags are shown. */
     var asked by mutableStateOf<Download?>(null)
 
-    /** Fixes the broken tags of the download or leaves them as they are; then it goes on. */
-    fun answer(d: Download, fix: Boolean) {
+    /** Fixes the wrong tags of the download ("fix"), opens it in Picard on the computer ("picard") or leaves them ("keep"); then it goes on. */
+    fun answer(d: Download, answer: String) {
         asked = null
-        run(if (fix) "Fixing the tags…" else "Going on…") {
-            call("answer", JSONObject().put("job", d.id).put("fix", fix))
+        run(when (answer) { "fix" -> "Fixing the tags…"; "picard" -> "Opening Picard on the computer…"; else -> "Going on…" }) {
+            call("answer", JSONObject().put("job", d.id).put("answer", answer))
             NotificationManagerCompat.from(ui.context).cancel(d.id, AddAlbumsWorker.NOTIFICATION)
             refreshDownloads()
         }
@@ -223,14 +224,15 @@ class AddAlbums(private val ui: Ui) {
         /** The downloads on the computer, running and of the last hour. */
         suspend fun downloads(server: String): List<Download> = call(server, "jobs", null).getJSONArray("jobs").objects().map { o ->
             Download(o.optString("id"), o.getString("source"), o.getJSONArray("albums").let { a -> List(a.length()) { a.getString(it) } }, o.getString("status"),
-                o.optJSONArray("broken")?.objects().orEmpty().map { BrokenTag(it.getString("album"), it.getString("tag"), it.getString("old"), it.getString("new"), it.getInt("files")) })
+                o.optJSONArray("broken")?.objects().orEmpty().map { WrongTag(it.getString("album"), it.getString("tag"), it.getString("old"), it.getString("new"), it.getInt("files")) },
+                o.optJSONArray("notes")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty())
         }
     }
 }
 
 /**
  * Looks at the downloads on the computer every 15 minutes, the shortest Android allows, until they end: a notification
- * tells when one waits for an answer about broken tags.
+ * tells when one waits for an answer about wrong tags.
  */
 @UnstableApi
 class AddAlbumsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -239,15 +241,15 @@ class AddAlbumsWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val downloads = runCatching { AddAlbums.downloads(app.prefs.soulseekServer.value) }.getOrNull() ?: return Result.success()  // Tailscale is off
         val asked = app.getSharedPreferences("add-albums", Context.MODE_PRIVATE)  // one notification for each download
         val seen = asked.getStringSet("asked", null).orEmpty()
-        val waiting = downloads.filter { it.broken.isNotEmpty() }
+        val waiting = downloads.filter { it.asks }
         waiting.filter { it.id !in seen }.forEach { d ->
             NotificationManagerCompat.from(app).createNotificationChannel(
                 NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName("Adding albums").build()
             )
             val open = Intent(app, MainActivity::class.java).putExtra(MainActivity.OPEN_ADD_ALBUMS, true)
             notify(app, NOTIFICATION, NotificationCompat.Builder(app, CHANNEL).setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("Fix the broken tags of ${d.title}?")
-                .setContentText(d.broken.first().let { "${it.old} → ${it.new}" })
+                .setContentTitle("Wrong tags in ${d.title}")
+                .setContentText(d.wrong.firstOrNull()?.let { "${it.old.ifEmpty { "None" }} → ${it.new}" } ?: d.notes.first())
                 .setContentIntent(PendingIntent.getActivity(app, NOTIFICATION, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true).build(), tag = d.id)
         }
@@ -311,11 +313,11 @@ fun AddAlbumsScreen(ui: Ui, query: String) {
             if (s.downloads.isNotEmpty()) {
                 item { SectionTitle("Downloads on the computer") }
                 items(s.downloads) { d ->
-                    Column(Modifier.fillMaxWidth().clickable(d.broken.isNotEmpty()) { s.asked = d }.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().clickable(d.asks) { s.asked = d }.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         Text(d.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text("${d.source} · ${d.status}", style = MaterialTheme.typography.bodySmall,
                             color = if (d.status.startsWith("error")) MaterialTheme.colorScheme.error else Muted)
-                        if (d.broken.isNotEmpty()) Box(Modifier.padding(top = 8.dp)) { Pill("See what changes", active = true) { s.asked = d } }
+                        if (d.asks) Box(Modifier.padding(top = 8.dp)) { Pill("Check tags", active = true) { s.asked = d } }
                     }
                 }
             }
@@ -324,32 +326,40 @@ fun AddAlbumsScreen(ui: Ui, query: String) {
         }
     }
     s.plan?.let { PlanDialog(s, it) }
-    s.asked?.let { BrokenTagsDialog(s, it) }
+    s.asked?.let { WrongTagsDialog(s, it) }
 }
 
-/** The broken tags of a downloaded album, old and new; outside of it the download goes on waiting. */
+/** The wrong tags of the downloaded albums, old and new; outside of it the download goes on waiting. */
 @UnstableApi
 @Composable
-private fun BrokenTagsDialog(s: AddAlbums, d: AddAlbums.Download) {
+private fun WrongTagsDialog(s: AddAlbums, d: AddAlbums.Download) {
     AlertDialog(
-        { s.asked = null }, containerColor = Gray2, title = { Text("Fix broken tags?") },
+        { s.asked = null }, containerColor = Gray2, title = { Text(if (d.wrong.isEmpty()) "Wrong tags" else "Fix wrong tags?") },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                d.broken.groupBy { it.album }.forEach { (album, tags) ->
+                d.wrong.groupBy { it.album }.forEach { (album, tags) ->
                     Text(album.substringAfter('/'), style = MaterialTheme.typography.titleSmall)
                     tags.forEach { t ->
                         Column {
                             Text("${t.tag}${if (t.files > 1) " · ${t.files} files" else ""}", style = MaterialTheme.typography.bodySmall, color = Muted)
-                            Text(t.old, style = MaterialTheme.typography.bodyMedium, color = Muted)
+                            Text(t.old.ifEmpty { "None" }, style = MaterialTheme.typography.bodyMedium, color = Muted)
                             Text(t.new, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }
+                if (d.notes.isNotEmpty()) Column {
+                    if (d.wrong.isNotEmpty()) Text("Only Picard can fix", style = MaterialTheme.typography.titleSmall)
+                    d.notes.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+                Text("Picard opens on the computer's screen; the download waits until it is closed.", style = MaterialTheme.typography.bodySmall, color = Muted)
                 if (d.source == "Torrent") Text("The torrent doesn't seed the files that are changed.", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         },
-        confirmButton = { TextButton({ s.answer(d, true) }) { Text("Fix") } },
-        dismissButton = { TextButton({ s.answer(d, false) }) { Text("Keep as is") } },
+        confirmButton = {
+            TextButton({ s.answer(d, "picard") }) { Text("Open Picard") }
+            if (d.wrong.isNotEmpty()) TextButton({ s.answer(d, "fix") }) { Text("Fix") }
+        },
+        dismissButton = { TextButton({ s.answer(d, "keep") }) { Text("Keep as is") } },
     )
 }
 
