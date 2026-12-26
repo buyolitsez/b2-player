@@ -3,6 +3,8 @@ package dev.buyolitsez.b2player
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -142,8 +144,8 @@ fun DraggedRow(drag: RowDrag, content: @Composable (row: Int) -> Unit) {
     if (drag.from >= 0) Box(Modifier.offset { IntOffset(0, drag.top.roundToInt()) }.shadow(8.dp).background(Gray2)) { content(drag.from) }
 }
 
-/** Takes the row [row] as soon as the finger moves, for its handle. */
-fun Modifier.dragRow(drag: RowDrag, row: Int, key: Any) = pointerInput(drag, row) {
+/** Takes the row [row] as soon as the finger moves, for its handle. The row under it gets no tap or long press, which would stop the drag. */
+fun Modifier.dragRow(drag: RowDrag, row: Int, key: Any) = pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.pointerInput(drag, row) {
     detectVerticalDragGestures({ drag.start(row, key) }, { drag.stop() }, { drag.stop() }) { change, dy -> change.consume(); drag.drag(dy) }
 }
 
