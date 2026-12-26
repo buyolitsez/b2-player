@@ -16,7 +16,10 @@ class Sessions(private val app: App) {
     // The list as last seen or edited here, so Recently played shows without network, and "dirty" while an edit
     // here has not reached the bucket: it goes up with the next load or edit.
     private val prefs = app.getSharedPreferences("sessions", android.content.Context.MODE_PRIVATE)
-    private val local get() = prefs.getString("list", null)?.let(::parse).orEmpty()
+    private val local get() = cached().orEmpty()
+
+    /** The copy here, to show until [load] is done; null before the first one. Doesn't wait for the network. */
+    fun cached(): List<SavedQueue>? = prefs.getString("list", null)?.let(::parse)
 
     /** Off the main thread. Without network, the copy here. */
     fun load(): List<SavedQueue> = synchronized(this) {

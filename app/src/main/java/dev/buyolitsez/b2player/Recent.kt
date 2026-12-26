@@ -65,7 +65,7 @@ fun RecentTab(ui: Ui, cat: Catalog) {
 @UnstableApi
 fun LazyListScope.recentItems(ui: Ui, cat: Catalog, onPlay: () -> Unit) {
     val list = ui.recentShown
-    if (list.isEmpty()) item { Note("Nothing played yet") }
+    if (list.isEmpty()) item { Note(if (ui.recent == null) "Loading…" else "Nothing played yet") }
     // The day is a part of its first row: the queue counts one item per session.
     itemsIndexed(list, key = { _, q -> q.session }) { i, q ->
         val day = playedAt(q).toLocalDate()
@@ -150,7 +150,7 @@ private fun RecentRow(ui: Ui, cat: Catalog, q: SavedQueue, onPlay: () -> Unit) {
 @Composable
 fun SessionScreen(ui: Ui, cat: Catalog, session: Long) {
     // Remembered: the session leaves the list when its album starts again.
-    val q = remember(session) { ui.recent.find { it.session == session } } ?: return Placeholder("No longer in Recent")
+    val q = remember(session) { ui.recent?.find { it.session == session } } ?: return Placeholder("No longer in Recent")
     val info = remember(q, cat) { SessionInfo(q, cat) }
     val rows = remember(q, cat) { q.ids.withIndex().filter { it.value in cat.byId } }
     val listState = rememberLazyListState((rows.indexOfFirst { it.index == q.index } - 2).coerceAtLeast(0))

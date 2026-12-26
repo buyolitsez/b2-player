@@ -542,10 +542,10 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
         }
     }
 
-    /** Recently played, without the current session, see [Sessions]; loaded by [loadRecent]. */
-    var recent by mutableStateOf(listOf<SavedQueue>())
+    /** Recently played, without the current session, see [Sessions]; loaded by [loadRecent], null until then. */
+    var recent by mutableStateOf<List<SavedQueue>?>(null)
         private set
-    val recentShown get() = recent.filter { it.session != library.sessionId && (library.sessionSource.isEmpty() || it.source != library.sessionSource) }
+    val recentShown get() = recent.orEmpty().filter { it.session != library.sessionId && (library.sessionSource.isEmpty() || it.source != library.sessionSource) }
 
     /** The last picks of Discover. */
     var suggestions: Suggestions? = null
@@ -553,6 +553,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     var soundPicks: Pair<Pair<Catalog, Long>, SoundPicks>? = null
 
     fun loadRecent() = scope.launch {
+        if (recent == null) recent = withContext(Dispatchers.IO) { app.sessions.cached() }
         runCatching { withContext(Dispatchers.IO) { app.sessions.load() } }
             .onSuccess { recent = it }.onFailure { AppLog.w("sessions", "Recently played load failed", it) }
     }
@@ -560,7 +561,7 @@ class Ui(val context: Context, val app: App, val scope: CoroutineScope) {
     private fun archive(q: SavedQueue) = app.sessions.archive(q) { list -> scope.launch { recent = list } }
 
     fun removeRecent(q: SavedQueue) {
-        recent = recent - q
+        recent = recent?.minus(q)
         app.sessions.remove(q) { list -> scope.launch { recent = list } }
     }
 
