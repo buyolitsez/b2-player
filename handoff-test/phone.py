@@ -80,6 +80,12 @@ class Phone:
     def home(self):
         self.ui.press("home")
 
+    def glance(self):
+        """The app is opened and left before its player has connected, as when the phone is unlocked: it is held still meanwhile,
+        once it has stopped after the last visit."""
+        self.shell(f"sleep 2; pid=$(pidof {APP}); kill -STOP $pid; cmd activity start-activity -n {APP}/.MainActivity; sleep 0.7;"
+                   "input keyevent HOME; sleep 1.5; kill -CONT $pid; sleep 1")
+
     def now_playing(self):
         """Opens Now playing with a tap on the notification's intent."""
         self.shell(f"am start -W -n {APP}/.MainActivity --ez openNowPlaying true")

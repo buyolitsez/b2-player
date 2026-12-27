@@ -78,6 +78,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.work.WorkManager
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -233,11 +234,16 @@ class MainActivity : ComponentActivity() {
         ui.backgroundDownloads = ignoresBatteryOptimizations(this)
     }
 
+    /** The controller of this visit to the app, still connecting or in use. */
+    private var connection: ListenableFuture<MediaController>? = null
+
     override fun onStart() {
         super.onStart()
         val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val future = MediaController.Builder(this, token).buildAsync()
+        connection = future
         future.addListener({
+            if (future.isCancelled) return@addListener
             val c = future.get()
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = ui.sync(player, events)
@@ -260,7 +266,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        ui.controller?.release(); ui.controller = null
+        // Also one that hasn't connected yet, as when the phone is unlocked: left alone, it would go on calling [Ui.sync] beside
+        // the next one, with a queue behind it, and that queue was sent to the computer as if picked here.
+        connection?.let(MediaController::releaseFuture); connection = null
+        ui.controller = null
         (application as App).uploadLogs()
         super.onStop()
     }
