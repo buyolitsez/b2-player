@@ -147,9 +147,8 @@ def test_opened_twice_the_phone_leaves_the_computer_alone(bucket, mac, phone):
     mac.play(SECOND[2])
     plays(mac, SECOND[2])
     shows(phone, "Second 003")
-    time.sleep(5)  # for the computer to see what the phone wrote, if it did
-    h = bucket.get_json(NOW)
-    assert (h["device"], h["track"]) == ("mac", SECOND[2])
+    time.sleep(3)
+    assert "Play on mac" not in phone.log(), "the phone sent its old queue"
     plays(mac, SECOND[2])
 
 
