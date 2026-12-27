@@ -1,5 +1,6 @@
 """Playback between the phone and the computers."""
 import re
+import time
 
 from conftest import DAY, NOW, from_device, plays, stops, until, written
 from library import FIRST, LIKED, LONG, SECOND
@@ -133,6 +134,23 @@ def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone):
     plays(mac, SECOND[2])
     stops(phone)
     assert mac.state()[0]
+
+
+def test_opened_twice_the_phone_leaves_the_computer_alone(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.tap("Pause")
+    written(bucket, "phone", playing=False)
+    phone.home()
+    phone.glance()
+    phone.open()
+    mac.play(SECOND[2])
+    plays(mac, SECOND[2])
+    shows(phone, "Second 003")
+    time.sleep(5)  # for the computer to see what the phone wrote, if it did
+    h = bucket.get_json(NOW)
+    assert (h["device"], h["track"]) == ("mac", SECOND[2])
+    plays(mac, SECOND[2])
 
 
 def test_a_seek_and_an_edited_queue_are_written(bucket, phone):
