@@ -324,8 +324,10 @@ fun TrackRow(
                 if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
             }
             // Marks go before the duration, so durations line up at the right edge.
-            if (ui.liked(t)) if (unlikeButton && !selecting) SmallIcon(Icons.Default.Favorite, accent, description = "Remove like") { ui.setLiked(listOf(t), false) }
-            else Icon(Icons.Default.Favorite, null, Modifier.padding(start = 6.dp).size(14.dp), tint = accent)
+            if (ui.liked(t)) {
+                if (unlikeButton && !selecting) SmallIcon(Icons.Default.Favorite, accent, description = "Remove like") { ui.setLiked(listOf(t), false) }
+                else Icon(Icons.Default.Favorite, null, Modifier.padding(start = 6.dp).size(14.dp), tint = accent)
+            }
             DownloadMark(ui, t)
             Text(formatTime(t.duration), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
             if (selecting) Icon(
