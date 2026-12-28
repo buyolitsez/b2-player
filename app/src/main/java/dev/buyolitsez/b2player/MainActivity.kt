@@ -408,14 +408,17 @@ fun Root(ui: Ui, importM3u: () -> Unit) {
                             )
                         }
                         else IconButton({ ui.open(Screen.Assistant) }) { Icon(Icons.Default.AutoAwesome, "Assistant") }
-                        var menu by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, null) }
-                            DropdownMenu(menu, { menu = false }, containerColor = Gray2) {
-                                if (root && ui.tab == Tab.Playlists) DropdownMenuItem({ Text("Import .m3u") }, { menu = false; importM3u() }, leadingIcon = { Icon(Icons.Default.FileOpen, null) })
-                                DropdownMenuItem({ Text("Downloads") }, { menu = false; ui.open(Screen.Downloads) }, leadingIcon = { Icon(Icons.Default.Download, null) })
-                                DropdownMenuItem({ Text("Reload library") }, { menu = false; ui.refreshCatalog() }, leadingIcon = { Icon(Icons.Default.Sync, null) })
-                                DropdownMenuItem({ Text("Settings") }, { menu = false; ui.open(Screen.Settings) }, leadingIcon = { Icon(Icons.Default.Settings, null) })
+                        // Only on the tabs: albums, artists and playlists have a menu of their own.
+                        if (root) {
+                            var menu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton({ menu = true }) { Icon(Icons.Default.MoreVert, null) }
+                                DropdownMenu(menu, { menu = false }, containerColor = Gray2) {
+                                    if (ui.tab == Tab.Playlists) DropdownMenuItem({ Text("Import .m3u") }, { menu = false; importM3u() }, leadingIcon = { Icon(Icons.Default.FileOpen, null) })
+                                    DropdownMenuItem({ Text("Downloads") }, { menu = false; ui.open(Screen.Downloads) }, leadingIcon = { Icon(Icons.Default.Download, null) })
+                                    DropdownMenuItem({ Text("Reload library") }, { menu = false; ui.refreshCatalog() }, leadingIcon = { Icon(Icons.Default.Sync, null) })
+                                    DropdownMenuItem({ Text("Settings") }, { menu = false; ui.open(Screen.Settings) }, leadingIcon = { Icon(Icons.Default.Settings, null) })
+                                }
                             }
                         }
                     },
