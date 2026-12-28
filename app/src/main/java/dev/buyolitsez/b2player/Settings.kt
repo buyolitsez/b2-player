@@ -170,7 +170,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
 
         SettingsGroup("Diagnostics") {
         SettingSwitch("Detailed logs", "Also log every track change and action; applies after restart", p.verboseLogs)
-        SettingSwitch("Upload logs after problems", "Copies the log to logs/<date>.log in the bucket when something failed", p.uploadLogs)
+        SettingSwitch("Upload logs", "Copies the log to logs/<date>.log in the bucket once a day and after problems", p.uploadLogs)
         SettingAction("Upload logs now", "Log on the phone: ${sizes?.let { formatSize(it.logBytes) } ?: "…"}, never more than about 1.5 MB") {
             AppLog.i("app", "Manual log upload"); app.uploadLogs(force = true); ui.toast("Uploading logs")
         }

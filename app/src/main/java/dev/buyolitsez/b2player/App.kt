@@ -329,12 +329,13 @@ class App : Application() {
     }
 
     /**
-     * Copies the log to logs/<date>.log in the bucket when there were problems since the last
+     * Copies the log to logs/<date>.log in the bucket once a day, sooner when there were problems since the last
      * upload (or when forced). Only the newest version of each day's file is kept.
      */
     fun uploadLogs(force: Boolean = false) = scope.launch(Dispatchers.IO) {
-        if (!b2.settings.complete || (!force && (!prefs.uploadLogs.value || !AppLog.hasNewProblems))) return@launch
-        if (!force && System.currentTimeMillis() - prefs.lastLogUpload < 10 * 60_000) return@launch
+        if (!b2.settings.complete || (!force && !prefs.uploadLogs.value)) return@launch
+        val wait = if (AppLog.hasNewProblems) 10 * 60_000L else 24 * 3600_000L
+        if (!force && System.currentTimeMillis() - prefs.lastLogUpload < wait) return@launch
         try {
             val key = "logs/" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + ".log"
             val text = AppLog.text().takeLast(1_000_000)
