@@ -146,7 +146,7 @@ fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
                     Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, "discover:$pick", name, shown, count = true, order = order) }
                 }
                 if (shown.isEmpty()) item { Note(nothing) }
-                itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }) }
+                itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }, likeButton = pick == Pick.Likes) }
             }
         } else {
             val albums = s.albums(pick, bySound)
@@ -206,7 +206,7 @@ private fun LazyListScope.tracks(ui: Ui, pick: Pick, title: String, name: String
     if (list.isEmpty()) return
     item(key = pick) { PickTitle(ui, pick, title, list.size) { ui.play(list, name = name) } }
     itemsIndexed(list.take(TRACKS), key = { _, t -> "$pick ${t.id}" }) { i, t ->
-        TrackRow(ui, t, showCover = true, onClick = { ui.play(list, i, name = name) })
+        TrackRow(ui, t, showCover = true, onClick = { ui.play(list, i, name = name) }, likeButton = pick == Pick.Likes)
     }
 }
 
