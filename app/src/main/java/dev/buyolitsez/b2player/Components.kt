@@ -288,7 +288,7 @@ fun MenuItem(text: String, icon: ImageVector, close: () -> Unit, color: Color? =
     }
 }
 
-/** With [likeButton] the heart is a button, for lists where likes are looked through. */
+/** With [unlikeButton] a tap on the heart removes the like, for lists where likes are looked through. */
 @UnstableApi
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -296,7 +296,7 @@ fun TrackRow(
     ui: Ui, t: Track, showCover: Boolean, onClick: () -> Unit,
     queueIndex: Int? = null, dragHandle: (@Composable () -> Unit)? = null, dragModifier: Modifier = Modifier,
     subtitle: String? = null, extraMenu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
-    onSwipeLeft: (() -> Unit)? = null, swipeLeftLabel: String? = null, likeButton: Boolean = false,
+    onSwipeLeft: (() -> Unit)? = null, swipeLeftLabel: String? = null, unlikeButton: Boolean = false,
 ) {
     val active = if (queueIndex != null) queueIndex == ui.currentIndex else t.id == ui.currentId
     val accent = MaterialTheme.colorScheme.primary
@@ -324,8 +324,8 @@ fun TrackRow(
                 if (sub != null) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = Muted)
             }
             // Marks go before the duration, so durations line up at the right edge.
-            if (likeButton && !selecting) SmallIcon(if (ui.liked(t)) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, accent, description = if (ui.liked(t)) "Unlike" else "Like") { ui.toggleLike(t) }
-            else if (ui.liked(t)) Icon(Icons.Default.Favorite, null, Modifier.padding(start = 6.dp).size(14.dp), tint = accent)
+            if (ui.liked(t)) if (unlikeButton && !selecting) SmallIcon(Icons.Default.Favorite, accent, description = "Remove like") { ui.setLiked(listOf(t), false) }
+            else Icon(Icons.Default.Favorite, null, Modifier.padding(start = 6.dp).size(14.dp), tint = accent)
             DownloadMark(ui, t)
             Text(formatTime(t.duration), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
             if (selecting) Icon(
