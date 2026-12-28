@@ -80,6 +80,11 @@ private fun suggestions(ui: Ui, cat: Catalog): Suggestions? {
     }.value
 }
 
+/** An unliked track leaves at once, without waiting for [suggestions] to be worked out again. */
+@UnstableApi
+@Composable
+private fun stillLiked(ui: Ui, s: Suggestions) = remember(s, ui.version) { s.likes.filter { ui.liked(it) } }
+
 /** The lists of Discover that need sound.bin: [soundsLike] and [mightLike]. */
 class SoundPicks(val similar: Pair<Album, List<Track>>?, val mightLike: List<Album>)
 
@@ -109,15 +114,16 @@ private fun soundPicks(ui: Ui, cat: Catalog): SoundPicks? {
 @Composable
 fun DiscoverTab(ui: Ui, cat: Catalog) {
     val s = suggestions(ui, cat) ?: return
+    val likes = stillLiked(ui, s)
     val bySound = soundPicks(ui, cat)
     val similar = bySound?.similar
     LazyColumn(contentPadding = listPadding()) {
-        if (Pick.entries.all { s.albums(it, bySound).isEmpty() } && s.likes.isEmpty() && similar == null) item { Note("Nothing to suggest today") }
+        if (Pick.entries.all { s.albums(it, bySound).isEmpty() } && likes.isEmpty() && similar == null) item { Note("Nothing to suggest today") }
         Pick.entries.forEach { p ->
             val albums = s.albums(p, bySound)
             if (albums.isNotEmpty()) item(key = p) { AlbumsRow(ui, p, albums) }
         }
-        tracks(ui, Pick.Likes, Pick.Likes.title, LIKES, s.likes)
+        tracks(ui, Pick.Likes, Pick.Likes.title, LIKES, likes)
         if (similar != null) "Sounds like ${similar.first.title}".let { tracks(ui, Pick.Similar, it, it, similar.second) }
     }
 }
@@ -127,6 +133,7 @@ fun DiscoverTab(ui: Ui, cat: Catalog) {
 @Composable
 fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
     val s = suggestions(ui, cat) ?: return
+    val likes = stillLiked(ui, s)
     val bySound = soundPicks(ui, cat)
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
@@ -137,7 +144,7 @@ fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
             val similar = bySound?.similar
             val title = if (pick == Pick.Likes) pick.title else "${pick.title} ${similar?.first?.title.orEmpty()}"
             val name = if (pick == Pick.Likes) LIKES else title
-            val all = if (pick == Pick.Likes) s.likes else similar?.second.orEmpty()
+            val all = if (pick == Pick.Likes) likes else similar?.second.orEmpty()
             val order = rememberTrackListOrder()
             val shown = remember(all, fq, order.sort, order.reversed, ui.version) { order.apply(ui, all).filterBy(fq) { it.searchKey } }
             LazyColumn(contentPadding = listPadding()) {
@@ -146,7 +153,7 @@ fun DiscoverScreen(ui: Ui, cat: Catalog, pick: Pick) {
                     Box(Modifier.padding(horizontal = 20.dp)) { PlayButtons(ui, "discover:$pick", name, shown, count = true, order = order) }
                 }
                 if (shown.isEmpty()) item { Note(nothing) }
-                itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }) }
+                itemsIndexed(shown, key = { _, t -> t.id }) { i, t -> TrackRow(ui, t, showCover = true, onClick = { ui.play(shown, i, name = name) }, unlikeButton = pick == Pick.Likes) }
             }
         } else {
             val albums = s.albums(pick, bySound)
@@ -206,7 +213,7 @@ private fun LazyListScope.tracks(ui: Ui, pick: Pick, title: String, name: String
     if (list.isEmpty()) return
     item(key = pick) { PickTitle(ui, pick, title, list.size) { ui.play(list, name = name) } }
     itemsIndexed(list.take(TRACKS), key = { _, t -> "$pick ${t.id}" }) { i, t ->
-        TrackRow(ui, t, showCover = true, onClick = { ui.play(list, i, name = name) })
+        TrackRow(ui, t, showCover = true, onClick = { ui.play(list, i, name = name) }, unlikeButton = pick == Pick.Likes)
     }
 }
 
