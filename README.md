@@ -29,7 +29,7 @@ prepared in advance by a script on the computer that holds the library.
   state/now-playing.json   the session playing now: played tracks, current track, the rest and the position, from the phone or cmus
   state/sessions.json      Recently played: the last 50 sessions before it, same shape
   state/tags.json          tag edits made on the phone, not yet written to files
-  logs/<date>.log          phone log after errors
+  logs/<date>.log          phone log, once a day and after errors
 ```
 
 With the B2 lifecycle rule "Keep all versions" the bucket doubles as a music backup: B2 keeps old
