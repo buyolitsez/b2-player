@@ -74,7 +74,7 @@ fun <T> rememberInBackground(vararg keys: Any?, compute: () -> T): T {
 fun AlbumsTab(ui: Ui, cat: Catalog) {
     val sort = ui.albumSort
     val picked = ui.prefs.albumGroups
-    val shown = rememberInBackground(cat, sort, ui.prefs.recentDays.value, picked.value, ui.version) { shownAlbums(ui, cat.albums) }
+    val shown = rememberInBackground(cat, sort, firstDay(ui.prefs.recentPeriod.value), picked.value, ui.version) { shownAlbums(ui, cat.albums) }
     AlbumGrid(ui, shown.list, whyEmpty(ui, empty = noAlbums(sort)), header = {
         AlbumSortRow(ui, cat.albums, shown, sort, { ui.prefs.albumSort.set(it.name) }, ui.albumGroups, inLibrary = true) { picked.set(it.joinToString("|")) }
     }, label = { albumLabel(ui, sort, it) })
@@ -105,7 +105,7 @@ private fun AlbumSortRow(
         Spacer(Modifier.weight(1f))
         if (inLibrary) Text(plural(shown.list.size, "album"), style = MaterialTheme.typography.bodySmall, color = Muted)
         if (sort == AlbumSort.Recent || sort == AlbumSort.Liked) PeriodButton(ui, sort.title, "album") {
-            sortAlbums(ui, all, sort, days = 0).map { a ->
+            sortAlbums(ui, all, sort, period = 0).map { a ->
                 Dated(a.cover, a.title, a.artist, if (sort == AlbumSort.Recent) a.added * 1000 else a.tracks.maxOf { ui.likeOrder(it) })
             }
         }
@@ -174,13 +174,17 @@ private val month = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 /** "Nov 2026": where the fast scroller is in a list newest first. */
 private fun monthLabel(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(month)
 
-/** Epoch ms from which "Recently added" and "Recently liked" keep things: the start of the day for a period of [days], today included; 0 keeps all. */
-private fun since(days: Int) = if (days > 0) LocalDate.now().minusDays(days - 1L).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else 0L
+/** The first day of a [period], see [Prefs.recentPeriod], as its epoch day; the last days count today. 0 for all time. */
+private fun firstDay(period: Int) = if (period < 0) LocalDate.now().toEpochDay().toInt() + period + 1 else period
 
-/** [list] in the order of [sort], with only the albums its period of [days] keeps. */
+/** Epoch ms from which "Recently added" and "Recently liked" keep things: the start of the first day of [period]; 0 keeps all. */
+private fun since(period: Int) =
+    if (period == 0) 0L else LocalDate.ofEpochDay(firstDay(period).toLong()).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+/** [list] in the order of [sort], with only the albums [period] keeps. */
 @UnstableApi
-fun sortAlbums(ui: Ui, list: List<Album>, sort: AlbumSort, days: Int = ui.prefs.recentDays.value): List<Album> {
-    val since = since(days)
+fun sortAlbums(ui: Ui, list: List<Album>, sort: AlbumSort, period: Int = ui.prefs.recentPeriod.value): List<Album> {
+    val since = since(period)
     return when (sort) {
         AlbumSort.Artist -> list
         AlbumSort.Recent -> list.filter { it.added * 1000 >= since }.sortedByDescending { it.added }
@@ -203,9 +207,9 @@ fun shownAlbums(ui: Ui, list: List<Album>, sort: AlbumSort = ui.albumSort, picke
     }
 }
 
-/** [list] in the tracks' sort order, with only the tracks its period of [days] keeps. */
-fun sortTracks(ui: Ui, list: List<Track>, days: Int = ui.prefs.recentDays.value): List<Track> {
-    val since = since(days)
+/** [list] in the tracks' sort order, with only the tracks [period] keeps. */
+fun sortTracks(ui: Ui, list: List<Track>, period: Int = ui.prefs.recentPeriod.value): List<Track> {
+    val since = since(period)
     return when (TrackSort.entries.firstOrNull { it.name == ui.prefs.trackSort.value } ?: TrackSort.Artist) {
         TrackSort.Artist -> list
         TrackSort.Recent -> list.filter { it.album.added * 1000 >= since }.sortedByDescending { it.album.added }
@@ -280,11 +284,15 @@ fun rememberTrackListOrder() =
 /** A track or an album in [PeriodSheet]; [at] is when it was added or liked (epoch ms), 0 when that isn't known. */
 class Dated(val cover: String?, val title: String, val subtitle: String, val at: Long) {
     val date: LocalDate? = if (at > 0) Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()).toLocalDate() else null
-    /** The shortest period that has it, in days; 0 when only "All time" does. */
-    val days = date?.let { (LocalDate.now().toEpochDay() - it.toEpochDay() + 1).toInt().coerceAtLeast(1) } ?: 0
+    /** The period that starts with it, see [Prefs.recentPeriod]; 0 when only "All time" has it. */
+    val day = date?.toEpochDay()?.toInt() ?: 0
 }
 
-private fun periodLabel(days: Int) = when (days) { 0 -> "All time"; 1 -> "Today"; else -> "$days days" }
+private fun periodLabel(period: Int) = when {
+    period == 0 -> "All time"
+    period < 0 -> plural(-period, "day")
+    else -> "Since ${shortDate(LocalDate.ofEpochDay(period.toLong()))}"
+}
 
 /** The period of "Recently added" and "Recently liked", shared by albums and tracks. [items] are all there is to pick from, newest first. */
 @UnstableApi
@@ -293,7 +301,7 @@ fun PeriodButton(ui: Ui, title: String, noun: String, items: () -> List<Dated>) 
     var open by remember { mutableStateOf(false) }
     Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = true }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Default.Tune, null, Modifier.size(14.dp), tint = Muted)
-        Text(periodLabel(ui.prefs.recentDays.value), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
+        Text(periodLabel(ui.prefs.recentPeriod.value), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall, color = Muted)
     }
     if (open) PeriodSheet(ui, title, noun, items) { open = false }
 }
@@ -314,30 +322,30 @@ private fun PeriodSheet(ui: Ui, title: String, noun: String, items: () -> List<D
 @Composable
 private fun ColumnScope.PeriodPicker(ui: Ui, title: String, noun: String, list: List<Dated>) {
     // A stop for each day that has something, so every step of the slider adds or removes; the last one is "All time".
-    val stops = remember { list.map { it.days }.filter { it > 0 }.distinct() + 0 }
-    fun stopOf(days: Int) = if (days == 0) stops.lastIndex else stops.indexOfLast { it in 1..days }
-    fun cutOf(days: Int) = if (days == 0) list.size else list.indexOfFirst { it.days == 0 || it.days > days }.let { if (it < 0) list.size else it }
+    val stops = remember { list.map { it.day }.filter { it > 0 }.distinct() + 0 }
+    fun stopOf(period: Int) = firstDay(period).let { first -> stops.indexOfLast { it >= first } }
+    fun cutOf(period: Int) = firstDay(period).let { first -> list.indexOfFirst { it.day < first } }.let { if (it < 0) list.size else it }
     val scope = rememberCoroutineScope()
-    var days by remember { mutableIntStateOf(ui.prefs.recentDays.value) }
-    val cut = remember(days) { cutOf(days) }
+    var period by remember { mutableIntStateOf(ui.prefs.recentPeriod.value) }
+    val cut = remember(period) { cutOf(period) }
     // The thumb follows the finger between the stops, and the list glides after it to the nearest one.
-    val thumb = remember { Animatable(stopOf(days).coerceAtLeast(0).toFloat()) }
-    val pick = remember { { d: Int ->
-        days = d; ui.prefs.recentDays.set(d)
-        scope.launch { thumb.animateTo(stopOf(d).coerceAtLeast(0).toFloat()) }
+    val thumb = remember { Animatable(stopOf(period).coerceAtLeast(0).toFloat()) }
+    val pick = remember { { p: Int ->
+        period = p; ui.prefs.recentPeriod.set(p)
+        scope.launch { thumb.animateTo(stopOf(p).coerceAtLeast(0).toFloat()) }
         Unit
     } }
     Text(title, Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium)
     DatedList(ui, list, cut, pick, Modifier.weight(1f))
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (days > 1) "Last $days days" else periodLabel(days), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Text(plural(cut, noun) + if (days > 1) " · since ${shortDate(LocalDate.now().minusDays(days - 1L))}" else "",
+            Text(if (period < 0) "Last ${periodLabel(period)}" else periodLabel(period), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(plural(cut, noun) + if (period < 0) " · since ${shortDate(LocalDate.ofEpochDay(firstDay(period).toLong()))}" else "",
                 style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
-        if (stops.size > 1) PeriodSlider(thumb, stops.lastIndex, { scope.launch { thumb.snapTo(it) }; days = stops[it.roundToInt()] }) { pick(days) }
+        if (stops.size > 1) PeriodSlider(thumb, stops.lastIndex, { scope.launch { thumb.snapTo(it) }; period = stops[it.roundToInt()] }) { pick(period) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(7 to "Week", 30 to "Month", 365 to "Year", 0 to "All time").forEach { (d, s) -> Pill(s, active = days == d) { pick(d) } }
+            listOf(-7 to "Week", -30 to "Month", -365 to "Year", 0 to "All time").forEach { (p, s) -> Pill(s, active = period == p) { pick(p) } }
         }
     }
 }
@@ -376,7 +384,7 @@ private fun DatedList(ui: Ui, list: List<Dated>, cut: Int, pick: (Int) -> Unit, 
     ) {
         itemsIndexed(list) { i, d ->
             Row(
-                Modifier.fillMaxWidth().clickable { pick(d.days) }.graphicsLayer { alpha = 0.35f + 0.65f * (edge.value - i).coerceIn(0f, 1f) }
+                Modifier.fillMaxWidth().clickable { pick(d.day) }.graphicsLayer { alpha = 0.35f + 0.65f * (edge.value - i).coerceIn(0f, 1f) }
                     .padding(horizontal = 20.dp).height(56.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -411,8 +419,7 @@ fun SortButton(title: String, options: List<String>, onPick: (Int) -> Unit) = Bo
 @Composable
 fun TracksTab(ui: Ui, cat: Catalog) {
     val sort = TrackSort.entries.firstOrNull { it.name == ui.prefs.trackSort.value } ?: TrackSort.Artist
-    val days = ui.prefs.recentDays.value
-    val shown = rememberInBackground(cat, sort, days, ui.prefs.trackGroups.value, ui.version) { shownTracks(ui, cat.tracks) }
+    val shown = rememberInBackground(cat, sort, firstDay(ui.prefs.recentPeriod.value), ui.prefs.trackGroups.value, ui.version) { shownTracks(ui, cat.tracks) }
     val tracks = shown.list
     val state = rememberLazyListState()
     Box {
@@ -427,7 +434,7 @@ fun TracksTab(ui: Ui, cat: Catalog) {
                     Spacer(Modifier.weight(1f))
                     Text(plural(tracks.size, "track"), style = MaterialTheme.typography.bodySmall, color = Muted)
                     if (sort == TrackSort.Recent || sort == TrackSort.Liked) PeriodButton(ui, sort.title, "track") {
-                        sortTracks(ui, cat.tracks, days = 0).map { t ->
+                        sortTracks(ui, cat.tracks, period = 0).map { t ->
                             Dated(t.album.cover, t.title, "${t.artist} · ${t.album.title}", if (sort == TrackSort.Recent) t.album.added * 1000 else ui.likeOrder(t))
                         }
                     }
@@ -528,7 +535,7 @@ fun GenreScreen(ui: Ui, cat: Catalog, genre: String) {
     val (name, albums) = remember(cat, genre) { cat.genres.firstOrNull { genreKey(it.first) == genreKey(genre) } ?: (genre to emptyList()) }
     var sort by rememberSaveable { mutableStateOf(AlbumSort.Artist) }
     var picked by rememberSaveable { mutableStateOf(emptySet<String>()) }
-    val sorted = rememberInBackground(albums, sort, ui.prefs.recentDays.value, picked, ui.version) { shownAlbums(ui, albums, sort, picked) }
+    val sorted = rememberInBackground(albums, sort, firstDay(ui.prefs.recentPeriod.value), picked, ui.version) { shownAlbums(ui, albums, sort, picked) }
     val tracks = remember(sorted) { sorted.list.flatMap { it.tracks } }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }

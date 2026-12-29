@@ -90,8 +90,11 @@ class Prefs(context: Context) {
     /** The groups picked in Albums and in Tracks, joined with "|", see [Ui.albumGroups]. */
     val albumGroups = Str("albumGroups", "")
     val trackGroups = Str("trackGroups", "")
-    /** "Recently added" and "Recently liked" show what came in this many days; 0 shows all. */
-    val recentDays = Num("recentDays", 0)
+    /**
+     * What "Recently added" and "Recently liked" show: from a picked date on, as its epoch day, or -n for the last n days;
+     * 0 shows all. Older versions kept only a number of days.
+     */
+    val recentPeriod = Num("recentPeriod", -p.getInt("recentDays", 0))
     val gridColumns = Num("gridColumns", 3)
     /** A [Tab] name; older names of library sections or player tabs open the library. */
     val startTab = Str("startTab", "Library")
