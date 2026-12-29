@@ -879,7 +879,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
     var confirmDelete by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     fun edit(f: MutableList<String>.() -> Unit) = ui.editPlaylist(id) { pl -> pl.copy(trackIds = pl.trackIds.reversed().toMutableList().apply(f).reversed()) }
-    val dragging = rememberRowDrag(listState, ids, LocalListBottom.current) { from, to -> edit { add(places[to], removeAt(places[from])) } }
+    val dragging = rememberRowDrag(listState, keys, LocalListBottom.current) { from, to -> edit { add(places[to], removeAt(places[from])) } }
     fun dropAt(i: Int): Unit = edit { removeAt(places[i]) }
     var q by rememberSaveable { mutableStateOf("") }
     val fq = remember(q) { Query(q) }
@@ -901,7 +901,7 @@ fun PlaylistScreen(ui: Ui, cat: Catalog, id: String) {
         TrackRow(
             ui, tracks[i], showCover = true, onClick = { ui.play(shownTracks, pos, name = p.name, source = source) },
             // Long press on the row selects it, so only the handle drags.
-            dragHandle = if (drag) ({ DragHandle(Modifier.dragRow(dragging, i, keys[i])) }) else null,
+            dragHandle = if (drag) ({ DragHandle(Modifier.dragRow(dragging, keys[i])) }) else null,
             onSwipeLeft = { dropAt(i) }, swipeLeftLabel = "Remove from playlist",
             extraMenu = { close -> MenuItem("Remove from playlist", Icons.Default.RemoveCircleOutline, close) { dropAt(i) } },
         )
