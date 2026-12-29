@@ -369,7 +369,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
     val keys = stableKeys(ids)
     val indexOf = remember(keys) { keys.withIndex().associate { (i, k) -> k to i } }
     val listState = rememberLazyListState()
-    val dragging = rememberRowDrag(listState, ids, onMove = ui::moveInQueue)
+    val dragging = rememberRowDrag(listState, keys, onMove = ui::moveInQueue)
     val haptic = LocalHapticFeedback.current
     val at = ui.currentIndex.coerceAtLeast(0)
     val left = order.drop(at).sumOf { tracks.getOrNull(it)?.duration ?: 0.0 }
@@ -391,8 +391,8 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
         Box(Modifier.background(if (i == at) Color.White.copy(alpha = 0.08f) else Color.Transparent).alpha(if (i < at) 0.5f else 1f)) {
             // Letting go of a row that was picked up but not moved is not a tap.
             TrackRow(ui, t, showCover = true, onClick = { if (dragging.from < 0) ui.controller?.run { seekTo(i, 0); resume() } }, queueIndex = i,
-                dragHandle = if (drag) ({ DragHandle(Modifier.dragRow(dragging, i, keys[i])) }) else null,
-                dragModifier = if (drag) Modifier.longPressDragRow(dragging, i, keys[i]) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } else Modifier)
+                dragHandle = if (drag) ({ DragHandle(Modifier.dragRow(dragging, keys[i])) }) else null,
+                dragModifier = if (drag) Modifier.longPressDragRow(dragging, keys[i]) { haptic.performHapticFeedback(HapticFeedbackType.LongPress) } else Modifier)
         }
     }
     // Scrolled to the end with the radio on: it adds the next tracks unless plenty are still to play.
