@@ -1,9 +1,10 @@
-"""The music of the tests: a catalog of three albums whose tracks are all the same quiet three minutes."""
+"""The music of the tests: a catalog of three albums whose tracks are all the same three minutes: a tone, then silence."""
 import gzip
 import json
 import subprocess
 
 DURATION = 180
+TONE = 30  # seconds of sound at the start; silence after it, so a test hears a track started from its beginning
 LONG = [f"rock/Long/Long {i:03}.flac" for i in range(1, 251)]
 FIRST = [f"rock/First/First {i:03}.flac" for i in range(1, 9)]
 SECOND = [f"rock/Second/Second {i:03}.flac" for i in range(1, 9)]
@@ -17,7 +18,7 @@ def title(track):
 def fill(bucket, folder):
     """Puts the music into the bucket and, as the mount of its music/ on the computers, into folder."""
     source = folder.parent / "track.flac"
-    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=220:duration={DURATION}", "-ac", "2", source], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"sine=220:duration={TONE},apad=whole_dur={DURATION}", "-ac", "2", source], check=True)
     data = source.read_bytes()
     albums = []
     for tracks in (FIRST, LONG, SECOND):
