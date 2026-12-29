@@ -65,9 +65,9 @@ fun soundsLike(cat: Catalog, plays: List<Play>, sound: Sound, now: Long, day: Lo
 }
 
 /**
- * Albums never played or rated, by artists without an album rated 8 and up: the 50 with the best guess at their rating,
- * in another order each [day]. The guess is learned anew each time from the rated albums and how they sound, without
- * [NOT_LEARNED]. Checked on the ratings themselves, see docs/PERF.md.
+ * Albums never played or rated, by artists without an album rated 8 and up: each [day] another 50 of the 150 with the
+ * best guess at their rating, if it is above the average. The guess is learned anew each time from the rated albums and
+ * how they sound, without [NOT_LEARNED]. Checked on the ratings themselves, see docs/PERF.md.
  */
 fun mightLike(cat: Catalog, plays: List<Play>, rating: (Album) -> Double?, sound: Sound, day: Long): List<Album> {
     val rated = cat.albums.mapNotNull { a -> rating(a)?.let { a to it } }
@@ -81,10 +81,11 @@ fun mightLike(cat: Catalog, plays: List<Play>, rating: (Album) -> Double?, sound
     return cat.albums.filter { it !in played && rating(it) == null && it.artist.lowercase() !in goodArtists && it.duration >= 20 * 60 }
         .mapNotNull { a -> sound.direction(a.tracks)?.let { a to guess(it) } }
         .filter { it.second > average }.sortedByDescending { it.second }.map { it.first }
+        .take(150).shuffled(Random(day))
         // Three from a folder like "jazz/<artist>", where the artist comes under many names, and ten from "jazz":
         // otherwise classical, most of what is unheard, fills the list.
         .perArtist(1) { it.artist }.perArtist(3) { it.dir.split('/').take(2).joinToString("/") }
-        .perArtist(10) { it.dir.substringBefore('/') }.take(50).shuffled(Random(day))
+        .perArtist(10) { it.dir.substringBefore('/') }.take(50)
 }
 
 /** Russian rock got its 10s for what it meant long ago, not for how it sounds. */
