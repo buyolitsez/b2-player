@@ -28,7 +28,8 @@ class Phone:
 
     def __init__(self, apk, port):
         self.url = f"http://10.0.2.2:{port}"  # this machine, seen from the emulator
-        subprocess.run(["adb", "root"], check=True, capture_output=True)
+        root = subprocess.run(["adb", "wait-for-device", "root"], capture_output=True, text=True)
+        assert root.returncode == 0, f"adb root: {root.stdout}{root.stderr}"
         subprocess.run(["adb", "wait-for-device"], check=True)
         subprocess.run(["adb", "install", "-r", "-g", apk], check=True, capture_output=True)
         self.shell(f"dumpsys deviceidle whitelist +{APP}")
