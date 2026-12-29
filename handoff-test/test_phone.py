@@ -188,3 +188,27 @@ def test_likes_while_the_computer_likes_too(bucket, mac, phone):
     bucket.meanwhile[likes] = lambda: bucket.put_json(likes, {"added": [SECOND[1]], "removed": []})
     phone.like_from_shade()
     until("both likes are there", lambda: bucket.get_json(likes)["added"] == [FIRST[1], SECOND[1]])
+
+
+def test_a_track_stays_held_while_the_queue_changes(bucket, phone):
+    from_device(bucket, "mac", LONG[:100], playing=True)
+    shows(phone, "Playing on Mac")
+    phone.now_playing()
+    phone.ui(text="Next").click()
+    row = phone.ui(text="Long 003")
+    assert row.wait(timeout=15)
+    x, y = 50, row.center()[1]  # its handle
+    bottom = phone.ui.window_size()[1] - 150
+    phone.ui.touch.down(x, y)
+    for i in range(1, 21):
+        phone.ui.touch.move(x, y + (bottom - y) * i // 20)
+    # The next track on the computer, whose queue is written only so far ahead: one more track at the end.
+    from_device(bucket, "mac", LONG[1:101], past=LONG[:1], playing=True)
+    until("the phone has the new queue", lambda: "Take over 101 tracks" in phone.log())
+    time.sleep(4)
+    phone.ui.touch.up(x, bottom)
+
+    def moved():
+        h = bucket.get_json(NOW)
+        return h["past"] + h["queue"] != LONG[:101] and (h["past"] + h["queue"]).index(LONG[2])
+    assert until("the moved track is written", moved, 10) > 40, "it was let go early"
