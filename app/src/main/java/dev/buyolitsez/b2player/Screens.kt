@@ -291,7 +291,7 @@ class Dated(val cover: String?, val title: String, val subtitle: String, val at:
 private fun periodLabel(period: Int) = when {
     period == 0 -> "All time"
     period < 0 -> plural(-period, "day")
-    else -> "Since ${shortDate(LocalDate.ofEpochDay(period.toLong()))}"
+    else -> shortDate(LocalDate.ofEpochDay(period.toLong()))
 }
 
 /** The period of "Recently added" and "Recently liked", shared by albums and tracks. [items] are all there is to pick from, newest first. */
@@ -339,7 +339,7 @@ private fun ColumnScope.PeriodPicker(ui: Ui, title: String, noun: String, list: 
     DatedList(ui, list, cut, pick, Modifier.weight(1f))
     Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp, bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (period < 0) "Last ${periodLabel(period)}" else periodLabel(period), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text((if (period < 0) "Last " else if (period > 0) "Since " else "") + periodLabel(period), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             Text(plural(cut, noun) + if (period < 0) " · since ${shortDate(LocalDate.ofEpochDay(firstDay(period).toLong()))}" else "",
                 style = MaterialTheme.typography.bodyMedium, color = Muted)
         }
