@@ -1,5 +1,7 @@
 """Playback between the two computers."""
 import random
+import subprocess
+import time
 
 import pytest
 
@@ -39,6 +41,37 @@ def test_play_a_day_later_goes_on_with_the_session(bucket, mac, arch):
     from_device(bucket, "phone", FIRST[4:], FIRST[:4], position=90, age=DAY)
     arch.resume()
     plays(arch, FIRST[4], 90)
+
+
+@pytest.mark.parametrize("how", ["R", "play", "pause key", "sent from the phone"])
+def test_only_the_spot_it_goes_on_from_is_heard(bucket, mac, tmp_path, how):
+    """Neither the start of the track nor the spot cmus stood paused at, both in the tone the tracks begin with."""
+    mac.play(FIRST[1])
+    plays(mac, FIRST[1])
+    written(bucket, "mac")
+    mac.pause()
+    written(bucket, "mac", playing=False)
+    from_device(bucket, "phone", FIRST[1:], FIRST[:1], position=60, **({"to": "mac"} if how.startswith("sent") else {}))
+    if not how.startswith("sent"):
+        until("cmus shows what the phone played", lambda: "Phone" in mac.screen())
+    with open(tmp_path / "heard", "wb") as f:
+        recorder = subprocess.Popen(["parec", "--latency-msec=20"], env=mac.env, stdout=f)
+        until("the recording runs", lambda: (tmp_path / "heard").stat().st_size)
+        if how == "R":
+            mac.keys("R")
+        elif how == "play":
+            mac.resume()
+        elif how == "pause key":
+            mac.keys("c")
+        plays(mac, FIRST[1], 63)
+        written(bucket, "mac")
+        time.sleep(1)
+        recorder.terminate()
+        recorder.wait()
+    heard = (tmp_path / "heard").read_bytes()
+    assert len(heard) > 100_000, "nothing was recorded"
+    sound = sum(map(bool, heard[::4])) / 44100
+    assert not sound, f"another spot was heard first, for {sound:.2f} s"
 
 
 @pytest.mark.parametrize("how", ["plain", "liked filter", "shuffle"])
