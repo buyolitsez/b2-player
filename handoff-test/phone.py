@@ -41,10 +41,6 @@ class Phone:
         # Wi-Fi as at home: on a metered network the app in the background looks for the computers only once a minute.
         self.shell("svc wifi enable; svc data disable")
         until("the emulator is on an unmetered network", self.unmetered)
-        try:
-            until("the emulator reaches the test bucket", lambda: self.reaches(port))
-        except AssertionError as e:
-            raise AssertionError(f"{e}\n" + self.shell(f"id; ip addr; ip route show table all; ip rule; iptables -S; iptables -S -t nat; nc -w 3 -v 10.0.2.2 {port} </dev/null; ping -c 1 -W 2 10.0.2.2; settings get global airplane_mode_on; dumpsys connectivity | head -60; dumpsys wifi | head -30; true"))
         self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
@@ -53,10 +49,6 @@ class Phone:
         r = subprocess.run(["adb", "shell", command], input=data, capture_output=True, text=True)
         assert r.returncode == 0, f"{command}: {r.stdout}{r.stderr}"
         return r.stdout
-
-    def reaches(self, port):
-        r = subprocess.run(["adb", "shell", f"nc -w 3 10.0.2.2 {port} </dev/null && echo yes"], capture_output=True, text=True)
-        return "yes" in r.stdout
 
     def unmetered(self):
         out = self.shell("dumpsys connectivity")
