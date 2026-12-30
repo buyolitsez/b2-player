@@ -1,4 +1,5 @@
 """The phone of the tests: the app in an Android emulator with root, its settings pointing at the test bucket."""
+import contextlib
 import json
 import re
 import subprocess
@@ -27,6 +28,7 @@ class Phone:
     name = "phone"
 
     def __init__(self, apk, port):
+        self.port = port
         self.url = f"http://10.0.2.2:{port}"  # this machine, seen from the emulator
         root = subprocess.run(["adb", "wait-for-device", "root"], capture_output=True, text=True)
         assert root.returncode == 0, f"adb root: {root.stdout}{root.stderr}"
@@ -55,6 +57,19 @@ class Phone:
         default = re.search(r"Active default network: (\d+)", out)
         return default and re.search(rf"NetworkAgentInfo\{{.*network\{{{default[1]}\}}.*NOT_METERED", out)
 
+    @contextlib.contextmanager
+    def offline(self, connected=False):
+        """No network, or with connected one through which the bucket doesn't answer."""
+        rule = f"OUTPUT -p tcp --dport {self.port} -j REJECT"
+        self.shell(f"iptables -I {rule}" if connected else "svc wifi disable")
+        try:
+            if not connected:
+                until("the emulator has no network", lambda: "Active default network: none" in self.shell("dumpsys connectivity"))
+            yield
+        finally:
+            self.shell(f"iptables -D {rule}" if connected else "svc wifi enable")
+            until("the network is back", self.unmetered, 60)
+
     def start(self):
         """The app as newly installed, signed in, on the screen."""
         self.stop()
@@ -77,6 +92,10 @@ class Phone:
 
     def open(self):
         self.shell(f"am start -W -n {APP}/.MainActivity")
+
+    def downloads(self):
+        """How many tracks are downloaded."""
+        return int(self.shell(f"find /data/media/0/Android/data/{APP}/files/offline -name '*.flac' 2>/dev/null | wc -l"))
 
     def home(self):
         self.ui.press("home")

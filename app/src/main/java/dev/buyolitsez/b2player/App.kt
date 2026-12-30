@@ -57,6 +57,8 @@ class Prefs(context: Context) {
 
     // Playback
     val prefetchCount = Num("prefetchCount", 3)
+    /** Without a network, go on to the next track in the queue that is on the phone, see PlaybackService.skipOffline. */
+    val skipOffline = Bool("skipOffline", true)
     val restoreQueue = Bool("restoreQueue", true)
     /** The queue was shuffled: it is kept in play order, see PlaybackService.setShuffle. */
     val shuffle = Bool("shuffle", false)

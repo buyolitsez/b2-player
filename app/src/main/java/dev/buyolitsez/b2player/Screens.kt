@@ -684,7 +684,7 @@ fun PlayButtons(
         Row(Modifier.offset(x = (-10).dp), verticalAlignment = Alignment.CenterVertically) {
             if (dl != null) Box(Modifier.size(44.dp).clip(CircleShape).clickable { ui.open(Screen.Downloads) }, Alignment.Center) { DownloadRing(dl, 24.dp, MaterialTheme.colorScheme.primary) }
             else if (allDownloaded) SmallIcon(Icons.Default.DownloadDone, MaterialTheme.colorScheme.primary, 24.dp) { confirm = true }
-            else SmallIcon(Icons.Default.Download, Color(0xFFC9C9C9), 24.dp) { confirm = true }
+            else SmallIcon(Icons.Default.Download, Color(0xFFC9C9C9), 24.dp, description = "Download") { confirm = true }
             SmallIcon(Icons.AutoMirrored.Filled.PlaylistAdd, Color(0xFFC9C9C9), 24.dp) { ui.addToPlaylist = tracks }
             Box {
                 SmallIcon(Icons.Default.MoreHoriz, Color(0xFFC9C9C9), 24.dp) { open = true }
