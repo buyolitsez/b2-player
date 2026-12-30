@@ -46,6 +46,15 @@ class Phone:
         # Wi-Fi as at home: on a metered network the app in the background looks for the computers only once a minute.
         self.shell("svc wifi enable; svc data disable")
         until("the emulator is on an unmetered network", self.unmetered)
+        # Now and then the Wi-Fi of a new emulator doesn't reach this machine: then it connects again.
+        for _ in range(5):
+            if self.reaches(port):
+                break
+            print("Wi-Fi without a way out:", self.shell("ip addr show wlan0; ip route show table all | grep wlan0 || true"))
+            with self.offline():
+                time.sleep(2)
+        else:
+            raise AssertionError("the emulator does not reach the test bucket")
         self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
@@ -54,6 +63,9 @@ class Phone:
         r = subprocess.run(["adb", "shell", command], input=data, capture_output=True, text=True)
         assert r.returncode == 0, f"{command}: {r.stdout}{r.stderr}"
         return r.stdout
+
+    def reaches(self, port):
+        return subprocess.run(["adb", "shell", f"echo | timeout 5 nc 10.0.2.2 {port}"], capture_output=True).returncode == 0
 
     def unmetered(self):
         out = self.shell("dumpsys connectivity")
