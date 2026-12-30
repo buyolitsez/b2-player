@@ -78,6 +78,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var prefetching = listOf<CacheWriter>()
     private var saveJob: Job? = null
     private var watchJob: Job? = null
+    private var offlineJob: Job? = null
     private var lastId: String? = null
 
     // Listening time of the current track, for history and Last.fm.
@@ -195,6 +196,10 @@ class PlaybackService : MediaSessionService() {
                 cpu.events += events.size()
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) {
                     saveQueue(player)
+                }
+                if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_TIMELINE_CHANGED)) {
+                    offlineJob?.cancel()
+                    if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady) offlineJob = app.scope.launch(Dispatchers.Main) { skipOffline(player) }
                 }
                 // After Media3 has emptied the platform queue for this change.
                 if (events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -465,6 +470,45 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * The player waits for a track that doesn't load: without a network, the queue goes on with the next track that is
+     * on the phone. A short gap is waited out: 5 s with no network at all, over 10 s when there is one but loading keeps
+     * failing. With nothing to play further on, the player goes on waiting.
+     */
+    private suspend fun skipOffline(player: ExoPlayer) {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val since = SystemClock.elapsedRealtime()
+        do delay(5000) while (!app.prefs.skipOffline.value || (cm.activeNetwork != null && NetworkPatience.failedAt < since + 10_000))
+        val n = player.mediaItemCount
+        val cur = player.currentMediaItemIndex
+        val queue = (0 until n).map { player.getMediaItemAt(it) }
+        val stopAfter = app.stopAfterId.value
+        val album = app.sleepAfterAlbum.value
+        // The current track too: it may have been downloaded since it was queued.
+        val order = when {
+            app.sleepAfterTracks.value == 0 -> listOf(cur)
+            player.repeatMode == Player.REPEAT_MODE_ALL -> (cur until n) + (0 until cur)
+            else -> (cur until n).toList()
+        }
+        // Checking the files is too slow for the main thread, see switchFiles. A change of the queue meanwhile cancels this.
+        val (i, item) = withContext(Dispatchers.IO) {
+            val downloaded = app.library.downloadedCheck()
+            for (i in order) {
+                val t = track(queue[i]) ?: continue
+                if (album != null && t.album.id != album) break   // the sleep timer stops here
+                val item = app.library.offlineItem(t, downloaded(t))
+                if (item != null && (i != cur || item.localConfiguration?.uri != queue[i].localConfiguration?.uri)) return@withContext i to item
+                if (t.id == stopAfter) break
+            }
+            null
+        } ?: return
+        AppLog.i("player", "Offline: from ${queue[cur].mediaId} on to ${item.mediaId}")
+        val pos = if (i == cur) player.currentPosition else 0
+        // It may have been queued before it was downloaded.
+        if (item.localConfiguration?.uri != queue[i].localConfiguration?.uri) player.replaceMediaItem(i, item)
+        player.seekTo(i, pos)
+    }
+
     private var shareJob: Job? = null
 
     /** After a seek or an edit of the queue; several in a row are written once. */
@@ -582,6 +626,7 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         listenJob?.cancel()
         watchJob?.cancel()
+        offlineJob?.cancel()
         likeJob?.cancel()
         app.audioFx.release()
         prefetching.forEach { it.cancel() }; prefetching = emptyList()
@@ -645,9 +690,14 @@ val LITE = SessionCommand("dev.buyolitsez.b2player.LITE", Bundle.EMPTY)
  */
 @UnstableApi
 private object NetworkPatience : DefaultLoadErrorHandlingPolicy(120) {
-    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo) =
-        if (info.exception is HttpDataSource.InvalidResponseCodeException && !busy(info.exception)) C.TIME_UNSET
-        else super.getRetryDelayMsFor(info)
+    /** When a track last failed to load for the network, by [SystemClock.elapsedRealtime]. */
+    @Volatile var failedAt = 0L
+
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (isNetworkError(info.exception)) failedAt = SystemClock.elapsedRealtime()
+        return if (info.exception is HttpDataSource.InvalidResponseCodeException && !busy(info.exception)) C.TIME_UNSET
+            else super.getRetryDelayMsFor(info)
+    }
 }
 
 /** B2 answers 500 or 503 when it is busy, and asks to try again later; 408 and 429 pass the same way. */

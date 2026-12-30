@@ -212,3 +212,34 @@ def test_a_track_stays_held_while_the_queue_changes(bucket, phone):
         h = bucket.get_json(NOW)
         return h["past"] + h["queue"] != LONG[:101] and (h["past"] + h["queue"]).index(LONG[2])
     assert until("the moved track is written", moved, 10) > 40, "it was let go early"
+
+
+def test_tracks_that_do_not_load_are_skipped(bucket, phone):
+    phone.play_album("First")  # the player caches the album
+    plays(phone, FIRST[0])
+    time.sleep(5)
+    phone.tap("Pause")
+    written(bucket, "phone", playing=False)
+    bucket.unreachable = ["music/" + t for t in SECOND[1:3]]
+    from_device(bucket, "mac", [*SECOND[:3], FIRST[1]], position=170, age=-1000)
+    until("the phone has the queue", lambda: "Take over 4 tracks" in phone.log())
+    phone.tap("Play")
+    plays(phone, SECOND[0], 170)
+    plays(phone, FIRST[1], 0)
+
+
+def test_offline_the_queue_goes_on_to_a_downloaded_track(bucket, phone):
+    with phone.offline():
+        phone.play_album("Second")
+        # after the queue was made, which has the track streamed
+        phone.put_download(SECOND[2], bucket.current("music/" + SECOND[2])["data"])
+        plays(phone, SECOND[2], 0)
+
+
+def test_offline_with_nothing_on_the_phone_the_player_waits(bucket, phone):
+    with phone.offline():
+        phone.play_album("Second")
+        time.sleep(12)
+        assert "Offline: from" not in phone.log()
+        assert not phone.state()[0]
+    plays(phone, SECOND[0], 0)

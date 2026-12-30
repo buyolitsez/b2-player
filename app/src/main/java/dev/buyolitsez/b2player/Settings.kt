@@ -73,6 +73,7 @@ fun SettingsScreen(ui: Ui, cat: Catalog?) {
         SettingsGroup("Playback") {
         SettingChoice("Preload upcoming tracks", "Downloads the next tracks of the queue into the cache, for weak networks",
             listOf(0, 1, 2, 3, 5), p.prefetchCount.value, { if (it == 0) "Off" else "$it tracks" }) { p.prefetchCount.set(it) }
+        SettingSwitch("Skip missing tracks when offline", "Goes on to the next downloaded or cached track instead of waiting for the network", p.skipOffline)
         SettingSwitch("Restore queue on start", "Continue where you stopped after the app was closed", p.restoreQueue)
         SettingSwitch("Offer undo when the queue is replaced", "Shows “Undo” after you start another album", p.undoReplace)
         }

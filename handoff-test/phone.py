@@ -1,7 +1,9 @@
 """The phone of the tests: the app in an Android emulator with root, its settings pointing at the test bucket."""
+import contextlib
 import json
 import re
 import subprocess
+import tempfile
 import time
 from xml.sax.saxutils import escape
 
@@ -12,6 +14,7 @@ from fake_b2 import BUCKET
 
 APP = "dev.buyolitsez.b2player"
 DATA = f"/data/data/{APP}"
+DOWNLOADS = f"/data/media/0/Android/data/{APP}/files/offline"
 
 
 def prefs(values):
@@ -38,9 +41,20 @@ class Phone:
         # Only the test bucket: no real B2, no updates of the app from GitHub.
         for tables in ("iptables", "ip6tables"):
             self.shell(f"{tables} -I OUTPUT -p tcp --dport 443 -j REJECT")
+        # Without HTTPS Android takes the Wi-Fi for a broken one, and may not come back to it once it was off.
+        self.shell("settings put global captive_portal_mode 0")
         # Wi-Fi as at home: on a metered network the app in the background looks for the computers only once a minute.
         self.shell("svc wifi enable; svc data disable")
         until("the emulator is on an unmetered network", self.unmetered)
+        # Now and then the Wi-Fi of a new emulator doesn't reach this machine: then it connects again.
+        for _ in range(5):
+            if self.reaches(port):
+                break
+            print("Wi-Fi without a way out:", self.shell("ip addr show wlan0; ip route show table all | grep wlan0 || true"))
+            with self.offline():
+                time.sleep(2)
+        else:
+            raise AssertionError("the emulator does not reach the test bucket")
         self.uid = self.shell(f"stat -c %u {DATA}").strip()
         self.ui = uiautomator2.connect()
         self.ui.implicitly_wait(15)
@@ -50,16 +64,29 @@ class Phone:
         assert r.returncode == 0, f"{command}: {r.stdout}{r.stderr}"
         return r.stdout
 
+    def reaches(self, port):
+        return subprocess.run(["adb", "shell", f"echo | timeout 5 nc 10.0.2.2 {port}"], capture_output=True).returncode == 0
+
     def unmetered(self):
         out = self.shell("dumpsys connectivity")
         default = re.search(r"Active default network: (\d+)", out)
         return default and re.search(rf"NetworkAgentInfo\{{.*network\{{{default[1]}\}}.*NOT_METERED", out)
 
+    @contextlib.contextmanager
+    def offline(self):
+        self.shell("svc wifi disable")
+        try:
+            until("the emulator has no network", lambda: "Active default network: none" in self.shell("dumpsys connectivity"))
+            yield
+        finally:
+            self.shell("svc wifi enable")
+            until("the network is back", self.unmetered, 60)
+
     def start(self):
         """The app as newly installed, signed in, on the screen."""
         self.stop()
         self.shell("logcat -c")
-        self.shell(f"rm -rf {DATA}/files {DATA}/cache {DATA}/databases {DATA}/no_backup {DATA}/shared_prefs; mkdir {DATA}/shared_prefs")
+        self.shell(f"rm -rf {DATA}/files {DATA}/cache {DATA}/databases {DATA}/no_backup {DATA}/shared_prefs {DOWNLOADS}; mkdir {DATA}/shared_prefs")
         auth = {"apiUrl": self.url, "downloadUrl": self.url, "token": "token", "accountId": "account", "bucketId": "bucket",
                 "at": int(time.time() * 1000), "canWrite": True}
         files = {"b2": {"keyId": "key", "appKey": "key", "bucket": BUCKET, "auth": json.dumps(auth)},
@@ -77,6 +104,16 @@ class Phone:
 
     def open(self):
         self.shell(f"am start -W -n {APP}/.MainActivity")
+
+    def put_download(self, track, data):
+        """The track as the app keeps it once downloaded."""
+        path = f"{DOWNLOADS}/{track}"
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(data)
+            f.flush()
+            self.shell(f"mkdir -p {path.rsplit('/', 1)[0]}")
+            subprocess.run(["adb", "push", f.name, path], check=True, capture_output=True)
+        self.shell(f"chown -R {self.uid}:ext_data_rw {DOWNLOADS} && chmod -R 770 {DOWNLOADS}")
 
     def home(self):
         self.ui.press("home")

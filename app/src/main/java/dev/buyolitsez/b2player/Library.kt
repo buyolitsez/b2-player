@@ -217,7 +217,8 @@ class Library(private val context: Context, private val cache: Cache, private va
 
     fun offlineFile(path: String) = File(offlineDir, path)
     fun isDownloaded(t: Track) = offlineFile(t.path).exists()
-    fun isCached(t: Track) = t.size > 0 && cache.getCachedBytes(uri(MUSIC, t.path).toString(), 0, t.size) >= t.size
+    fun isCached(t: Track) = isCached(uri(MUSIC, t.path), t.size)
+    private fun isCached(uri: Uri, size: Long) = size > 0 && cache.getCachedBytes(uri.toString(), 0, size) >= size
 
     /**
      * [uriFor], [liteUriFor] and cover addresses, encoded once: encoding them anew took about a third of building
@@ -431,6 +432,12 @@ class Library(private val context: Context, private val cache: Cache, private va
             )
         }
         return b.build()
+    }
+
+    /** [mediaItem] when it plays without a network, from its download or whole from the cache; otherwise null. */
+    fun offlineItem(t: Track, downloaded: Boolean): MediaItem? = mediaItem(t, downloaded = downloaded).takeIf {
+        val uri = it.localConfiguration!!.uri
+        downloaded || isCached(uri, if (isLite(uri)) t.liteSize else t.size)
     }
 
     /** [mediaItem] for many tracks: a queue of the whole library. */
