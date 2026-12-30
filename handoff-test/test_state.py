@@ -50,6 +50,6 @@ def test_the_queue_edited_on_the_phone_while_the_computer_plays(bucket, mac):
     from_device(bucket, "phone", queue, to="mac", action="queue")
     until("the edited queue is written", lambda: (h := written(bucket, "mac"))["queue"] == queue, 10)
     playing, track, at = mac.state()
-    assert playing and track == FIRST[0] and at > 60
+    assert playing and track == FIRST[0] and at >= 60  # whole seconds
     mac.command("player-next")
     plays(mac, SECOND[4])
