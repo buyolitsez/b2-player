@@ -17,6 +17,7 @@ class Bucket:
         self.lock = threading.Lock()
         self.last_id = 0
         self.meanwhile = {}  # name -> what another device does just before the next upload of that file lands
+        self.unreachable = ()  # names of files whose downloads get no answer, as on a network that is there but does not work
 
     def put(self, name, data):
         with self.lock:
@@ -102,6 +103,9 @@ class Handler(BaseHTTPRequestHandler):
             v = self.bucket.current(name)
         if not v:
             return self.missing()
+        if name in self.bucket.unreachable:
+            self.close_connection = True
+            return
         data, headers, code = v["data"], {}, 200
         first, _, last = self.headers.get("Range", "").removeprefix("bytes=").partition("-")
         if first:

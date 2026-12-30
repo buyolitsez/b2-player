@@ -125,6 +125,7 @@ def bucket(world):
     """The bucket with the music, nothing played yet."""
     bucket = world[0]
     bucket.remove("state/")
+    bucket.unreachable = ()
     bucket.put_json("state/likes.json", {"added": [], "removed": []})
     return bucket
 
