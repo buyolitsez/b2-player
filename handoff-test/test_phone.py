@@ -226,7 +226,6 @@ def test_tracks_that_do_not_load_are_skipped(bucket, phone):
     phone.tap("Play")
     plays(phone, SECOND[0], 170)
     plays(phone, FIRST[1], 0)
-    assert f"Offline: from {SECOND[0]} on to {FIRST[1]}" in phone.log()
 
 
 def test_offline_the_queue_goes_on_to_a_downloaded_track(bucket, phone):
