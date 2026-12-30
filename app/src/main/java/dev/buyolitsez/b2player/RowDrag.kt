@@ -170,8 +170,17 @@ fun DraggedRow(drag: RowDrag, content: @Composable (row: Int) -> Unit) {
     if (drag.from >= 0) Box(Modifier.offset { IntOffset(0, drag.top.roundToInt()) }.shadow(8.dp).background(Gray2)) { content(drag.from) }
 }
 
-/** Takes the row [key] as soon as the finger moves, for its handle. The row under it gets no tap or long press, which would stop the drag. */
-fun Modifier.dragRow(drag: RowDrag, key: String) = pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }.pointerInput(drag, key) {
+/**
+ * Takes the row [key] as soon as the finger moves, for its handle. The row under it gets no tap or long press, which would
+ * stop the drag. The detector leaves sideways moves alone, so they are consumed here: the list would take the finger over
+ * with one, jump by all the way it has gone, and the held row would drop.
+ */
+fun Modifier.dragRow(drag: RowDrag, key: String) = pointerInput(drag) {
+    awaitEachGesture {
+        awaitFirstDown().consume()
+        do { val e = awaitPointerEvent(); if (drag.pulled) e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+    }
+}.pointerInput(drag, key) {
     detectVerticalDragGestures({ drag.start(key) }, { drag.stop() }, { drag.stop() }) { change, dy -> change.consume(); drag.drag(dy) }
 }
 

@@ -205,7 +205,10 @@ def test_a_track_stays_held_while_the_queue_changes(bucket, phone):
     # The next track on the computer, whose queue is written only so far ahead: one more track at the end.
     from_device(bucket, "mac", LONG[1:101], past=LONG[:1], playing=True)
     until("the phone has the new queue", lambda: "Take over 101 tracks" in phone.log())
-    time.sleep(4)
+    # A finger never holds quite still; the list must not take a sideways move for a scroll of its own.
+    for i in range(40):
+        phone.ui.touch.move(x + i % 2 * 8, bottom)
+        time.sleep(0.1)
     phone.ui.touch.up(x, bottom)
 
     def moved():
