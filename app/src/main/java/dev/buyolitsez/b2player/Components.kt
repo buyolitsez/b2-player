@@ -1,6 +1,8 @@
 package dev.buyolitsez.b2player
 
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +23,8 @@ import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.android.awaitFrame
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyLayoutScrollScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -71,7 +75,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /** Height of the mini player and tabs drawn over the bottom of every list; lists pad their end by it. */
 val LocalListBottom = compositionLocalOf { 0.dp }
@@ -680,3 +686,27 @@ fun FastScroller(count: Int, firstVisible: () -> Int, scrollTo: suspend (Int) ->
 
 /** The first letter or digit of [s], upper case, for [FastScroller]; "#" when it starts with neither. */
 fun initial(s: String) = s.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.let { if (it.isDigit()) "#" else it.toString() } ?: "#"
+
+/**
+ * Scrolls to a row in half a second, speeding up and slowing down. animateScrollToItem is over in a few frames.
+ * From far away only the start and the end of the way are scrolled: the middle is skipped at full speed, where it doesn't show.
+ */
+suspend fun LazyListState.glideTo(index: Int) = scroll {
+    val list = LazyLayoutScrollScope(this@glideTo, this)
+    val distance = list.calculateDistanceTo(index).toFloat()
+    val far = distance.sign * layoutInfo.viewportSize.height * 3
+    var skip = abs(distance) > abs(far)
+    var done = 0f
+    animate(0f, 1f, animationSpec = tween(500)) { now, _ ->
+        if (now <= done) return@animate
+        if (skip && now >= 0.5f) {
+            val rowHeight = layoutInfo.visibleItemsInfo.map { it.size }.average()
+            list.snapToItem(index - (far * (1 - done) / rowHeight).roundToInt())
+            skip = false
+        }
+        // A share of what is left, not of the whole: the distance to a row not on the screen yet is only an estimate.
+        val left = if (skip) far * (1 - done) else list.calculateDistanceTo(index).toFloat()
+        scrollBy(left * (now - done) / (1 - done))
+        done = now
+    }
+}
