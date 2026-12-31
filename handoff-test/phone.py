@@ -29,12 +29,14 @@ def prefs(values):
 class Phone:
     name = "phone"
 
-    def __init__(self, apk, port):
+    def __init__(self, apk, port, signals):
         self.url = f"http://10.0.2.2:{port}"  # this machine, seen from the emulator
         root = subprocess.run(["adb", "wait-for-device", "root"], capture_output=True, text=True)
         assert root.returncode == 0, f"adb root: {root.stdout}{root.stderr}"
         subprocess.run(["adb", "wait-for-device"], check=True)
         subprocess.run(["adb", "install", "-r", "-g", apk], check=True, capture_output=True)
+        # the server for signals is on localhost for the phone too, as state/signal.json has it for all
+        subprocess.run(["adb", "reverse", f"tcp:{signals}", f"tcp:{signals}"], check=True, capture_output=True)
         self.shell(f"dumpsys deviceidle whitelist +{APP}")
         # On a slow machine the launcher stops responding after the boot, and the dialog about it covers the app.
         self.shell("settings put global hide_error_dialogs 1; am force-stop com.google.android.apps.nexuslauncher")

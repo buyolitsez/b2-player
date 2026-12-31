@@ -58,6 +58,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
@@ -163,6 +164,7 @@ class PlaybackService : MediaSessionService() {
                 if (isPlaying) prefetch(player)
                 if (isPlaying && switchedAt > 0) { AppLog.d("player", "Sound after ${System.currentTimeMillis() - switchedAt} ms"); switchedAt = 0 }
                 watchJob?.cancel()
+                if (isPlaying) app.handoffs.sounds()
                 if (isPlaying) watchJob = app.scope.launch(Dispatchers.Main) { watchComputers(player) }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -453,21 +455,35 @@ class PlaybackService : MediaSessionService() {
      * While this phone plays, also with the app in the background: a computer that started playing the session since
      * (it wrote after this phone did; only the first track it plays names the phone as the device that stops) has the
      * phone pause, so the two don't sound at once.
+     * The computer says so itself, see [Signals]; only without that connection the phone looks in the bucket every 5 s.
      * The app, once open, shows what the computer plays. On mobile data it looks once a minute: a request every 5 s
      * never lets the modem sleep, also while a downloaded track plays, and away from home the computer rarely takes over.
      */
-    private suspend fun watchComputers(player: Player) {
+    private suspend fun watchComputers(player: Player) = coroutineScope {
+        launch {
+            app.signals.all.collect { s ->
+                if (s.stop == "phone") {
+                    AppLog.i("handoff", "${s.by} says it plays now: paused here")
+                    pauseTaken(player)
+                }
+                else if (s.news(Handoffs.KEY)) look(player)
+            }
+        }
         val cm = getSystemService(ConnectivityManager::class.java)
         while (true) {
             delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
-            val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrElse { continue }
-            if (h != null && h.playing && (h.from == "phone" || !app.handoffs.toldToStop(h.device)) && player.isPlaying) {
-                AppLog.i("handoff", "${h.device} plays now: paused here")
-                pauseTaken(player)
-                return
-            }
-            share(player)
+            if (app.signals.connected || look(player)) share(player)
         }
+    }
+
+    /** Looks in the bucket whether a computer plays now, and pauses if so; false when it could not look. */
+    private suspend fun look(player: Player): Boolean {
+        val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrElse { return false }
+        if (h != null && h.playing && (h.from == "phone" || !app.handoffs.toldToStop(h.device)) && player.isPlaying) {
+            AppLog.i("handoff", "${h.device} plays now: paused here")
+            pauseTaken(player)
+        }
+        return true
     }
 
     /**

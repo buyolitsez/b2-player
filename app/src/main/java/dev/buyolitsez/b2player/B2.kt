@@ -123,6 +123,9 @@ class B2(private val context: Context) {
     /** Auth for a change in the bucket; a key without writeFiles fails here instead of with 401 from B2. */
     private fun writeAuth(): Auth = auth().also { if (!it.canWrite) throw ReadOnlyKey() }
 
+    /** Called with the key of each file [upload] wrote. */
+    var onUpload: (String) -> Unit = {}
+
     /**
      * Uploads a small file (needs a key with writeFiles) and returns its fileId. A busy or refused upload address is
      * no reason to fail: B2 asks to get another one then.
@@ -142,7 +145,7 @@ class B2(private val context: Context) {
             c.connectTimeout = 15000; c.readTimeout = 30000
             c.outputStream.use { it.write(bytes) }
             code = c.responseCode
-            if (code == 200) return@reauthorizing JSONObject(c.inputStream.bufferedReader().readText()).getString("fileId")
+            if (code == 200) return@reauthorizing JSONObject(c.inputStream.bufferedReader().readText()).getString("fileId").also { onUpload(key) }
             if (code != 401 && code != 408 && code != 429 && code < 500) throw IOException("upload $key: HTTP $code")
         }
         throw IOException("upload $key: HTTP $code")
