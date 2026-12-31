@@ -136,6 +136,23 @@ def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone):
     assert mac.state()[0]
 
 
+def test_back_on_the_computer_at_once_the_phone_stops(bucket, mac, phone):
+    phone.play_album("First")
+    plays(phone, FIRST[0])
+    phone.play_on("Mac")
+    plays(mac, FIRST[0])
+    stops(phone)
+    phone.play_on("This phone")
+    plays(phone, FIRST[0])
+    stops(mac)
+    phone.home()
+    until("cmus shows the phone", lambda: "Phone ▶" in mac.screen())
+    mac.resume()
+    plays(mac, FIRST[0])
+    stops(phone)
+    assert mac.state()[0]
+
+
 def test_opened_twice_the_phone_leaves_the_computer_alone(bucket, mac, phone):
     phone.play_album("First")
     plays(phone, FIRST[0])

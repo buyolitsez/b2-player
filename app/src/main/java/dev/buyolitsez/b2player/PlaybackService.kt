@@ -461,7 +461,7 @@ class PlaybackService : MediaSessionService() {
         while (true) {
             delay(if (cm.isActiveNetworkMetered) 60_000 else 5000)
             val h = runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }.getOrElse { continue }
-            if (h != null && h.playing && !app.handoffs.toldToStop(h.device) && player.isPlaying) {
+            if (h != null && h.playing && (h.from == "phone" || !app.handoffs.toldToStop(h.device)) && player.isPlaying) {
                 AppLog.i("handoff", "${h.device} plays now: paused here")
                 pauseTaken(player)
                 return
