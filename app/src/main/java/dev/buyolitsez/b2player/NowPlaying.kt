@@ -448,7 +448,7 @@ fun QueueScreen(ui: Ui, cat: Catalog) {
                 if (drag && dragging.from < 0) below?.let { down ->
                     Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).shadow(8.dp, CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)) {
                         Pill("Now playing", if (down) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward) {
-                            scope.launch { listState.scrollToItem(at + if (showRecent) ui.recentShown.size.coerceAtLeast(1) else 0) }
+                            scope.launch { listState.glideTo(at + if (showRecent) ui.recentShown.size.coerceAtLeast(1) else 0) }
                         }
                     }
                 }
