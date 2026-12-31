@@ -93,7 +93,7 @@ class Handoffs(private val app: App) {
                     val o = runCatching { b2.fetchOrNull(KEY)?.let { JSONObject(it.decodeToString()) } }.getOrNull()
                     val device = o?.optString("device")
                     if (o != null && device != "phone" && o.optBoolean("playing")) {
-                        if (onTaken != null && o.getLong("time") > written && !toldToStop(device!!)) {
+                        if (onTaken != null && o.getLong("time") > written && (o.optString("from") == "phone" || !toldToStop(device!!))) {
                             AppLog.i("handoff", "Next track not written: $device plays now")
                             prefs.edit().putLong("written", written).apply()
                             return@runCatching onTaken()
@@ -117,7 +117,7 @@ class Handoffs(private val app: App) {
 
     /**
      * The phone played on from [device] a moment ago, and what it wrote since is its next track, begun before it saw
-     * that: not a take-over from the phone.
+     * that: not a take-over from the phone, which names the phone in "from".
      */
     fun toldToStop(device: String) = device == stopping && System.currentTimeMillis() - sentAt < 30_000
 
