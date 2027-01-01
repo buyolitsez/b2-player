@@ -63,6 +63,12 @@ def from_device(bucket, device, queue, past=(), playing=False, position=60, age=
     fake_ntfy.publish(json.dumps({"by": device, "file": NOW}))
 
 
+def changed(bucket, name, value):
+    """Another device wrote the file and tells the others."""
+    bucket.put_json(name, value)
+    fake_ntfy.publish(json.dumps({"by": "other", "file": name}))
+
+
 class Watcher:
     """Looks at the devices all the time, for the moments when two of them play."""
 

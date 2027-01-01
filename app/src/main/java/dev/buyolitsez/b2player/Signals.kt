@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /** [by] wrote [file] of the bucket, or plays now and has the device [stop] stop. All empty: connected, anything may have changed before. */
@@ -29,6 +30,8 @@ class Signals(private val app: App) {
         private set
 
     @Volatile private var server: JSONObject? = null
+    /** Files changed here that the others were not told of: they are once connected again. */
+    private val untold: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private fun open(path: String): HttpURLConnection {
         val s = server ?: JSONObject((app.b2.fetchOrNull(KEY) ?: throw IOException("No $KEY")).decodeToString()).also { server = it }
@@ -48,7 +51,7 @@ class Signals(private val app: App) {
                     c!!.inputStream.bufferedReader().forEachLine { line ->
                         val e = JSONObject(line)
                         when (e.getString("event")) {
-                            "open" -> { connected = true; trySend(Signal()) }
+                            "open" -> { connected = true; trySend(Signal()); untold.toList().forEach { untold -= it; changed(it) } }
                             "message" -> JSONObject(e.getString("message")).let { trySend(Signal(it.optString("by"), it.optString("file"), it.optString("stop"))) }
                         }
                     }
@@ -74,9 +77,17 @@ class Signals(private val app: App) {
                 c.outputStream.use { it.write(message.put("by", "phone").toString().toByteArray()) }
                 if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
                 c.inputStream.close()
-            }.onFailure { AppLog.d("signals", "Not sent: $it") }
+            }.onFailure {
+                AppLog.d("signals", "Not sent: $it")
+                message.optString("file").ifEmpty { null }?.let(untold::add)
+            }
         }
     }
 
-    companion object { const val KEY = "state/signal.json" }
+    companion object {
+        const val KEY = "state/signal.json"
+        const val CATALOG = "catalog.json.gz"
+        /** What the app syncs while it is on the screen. */
+        val SYNCED = listOf(CATALOG, "state/renames.tsv", Library.LIKES, Ratings.KEY, Playlists.KEY, Obsessions.KEY)
+    }
 }

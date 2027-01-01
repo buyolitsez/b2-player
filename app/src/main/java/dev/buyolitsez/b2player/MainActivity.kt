@@ -89,6 +89,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,24 +119,40 @@ class MainActivity : ComponentActivity() {
             startActivity(batteryExemptionIntent(this))
         }
         ui.refreshCatalog()
-        // Likes, ratings and playlists made in cmus show up on return to the app and every minute while it is on screen.
+        // Likes, ratings and playlists made in cmus show up on return to the app and, while it is on screen, when a computer
+        // says it changed them, or every minute when not connected to them.
         // Renames on the computer come first, and a library changed by them is loaded again, as is one that failed for the network
         // and one the computer published since (albums added there).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val news = Channel<Unit>(Channel.CONFLATED)
+                launch { app.signals.all.collect { s -> if (Signals.SYNCED.any(s::news)) news.trySend(Unit) } }
                 while (true) {
                     var playlists = false
+                    var failed = false
+                    fun sync(block: () -> Boolean) = runCatching(block).onFailure { failed = true }.getOrDefault(false)
                     val stale = withContext(Dispatchers.IO) {
-                        val renamed = runCatching { app.applyRenames() }.getOrDefault(false)
-                        val unknown = runCatching { app.syncLikes() }.getOrDefault(false)
-                        runCatching { app.syncRatings() }
-                        playlists = runCatching { app.playlists.sync(app.b2) }.getOrDefault(false)
-                        playlists = runCatching { app.obsessions.sync(app.b2) }.getOrDefault(false) || playlists
-                        renamed || unknown || runCatching { app.catalogChanged() }.getOrDefault(false)
+                        val renamed = sync { app.applyRenames() }
+                        val unknown = sync { app.syncLikes() }
+                        sync { app.syncRatings(); false }
+                        playlists = sync { app.playlists.sync(app.b2) }
+                        playlists = sync { app.obsessions.sync(app.b2) } || playlists
+                        renamed || unknown || sync { app.catalogChanged() }
                     }
                     if (playlists) ui.version++
                     if ((stale || ui.offline) && ui.status != Ui.UPDATING) ui.refreshCatalog()
-                    delay(60_000)
+                    do { val told = withTimeoutOrNull(60_000) { news.receive() } != null } while (!told && !failed && app.signals.connected)
+                    delay(1000)  // a deletion on the computer changes several files
+                    news.tryReceive()
+                }
+            }
+        }
+        // Plays counted in cmus, when it says so; not connected, they come with the plays here and the library.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.signals.all.filter { it.news(History.KEY) }.conflate().collect {
+                    withContext(Dispatchers.IO) { runCatching { app.applyRenames(); app.history.sync(app.b2) } }
+                    ui.version++
                 }
             }
         }
