@@ -86,7 +86,6 @@ class PlaybackService : MediaSessionService() {
     private var listenedMs = 0L
     private var startedAt = 0L
     private var counted = false
-    private var lastHistorySync = 0L
     private var listenJob: Job? = null
     private var bufferingSince = 0L
     private var retriedAuth = false
@@ -373,10 +372,7 @@ class PlaybackService : MediaSessionService() {
                 if (app.prefs.recordHistory.value) app.history.record(t.id, at)
                 app.lastFm.enqueue(t, at)
                 runCatching { app.lastFm.flush() }.onFailure { AppLog.w("lastfm", "Scrobble failed, ${app.lastFm.pendingCount} pending", it) }
-                if (System.currentTimeMillis() - lastHistorySync > 10 * 60_000) {
-                    lastHistorySync = System.currentTimeMillis()
-                    runCatching { app.history.sync(app.b2) }.onFailure { AppLog.w("sync", "History sync failed", it) }
-                }
+                runCatching { app.history.sync(app.b2) }.onFailure { AppLog.w("sync", "History sync failed", it) }
             }
         }
     }

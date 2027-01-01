@@ -59,3 +59,4 @@ rclone copyto "$REMOTE/catalog.json.gz" "$OUT/current-catalog.json.gz"
 cmp -s "$OUT/current-catalog.json.gz" "$OUT/previous-catalog.json.gz" || exec "$here/publish-catalog.sh"
 # the catalog goes last, when the covers and lyrics it names are in the bucket
 rclone copyto "$OUT/catalog.json.gz" "$REMOTE/catalog.json.gz"
+"$here/tell.py" catalog.json.gz

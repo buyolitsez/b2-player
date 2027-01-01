@@ -231,3 +231,4 @@ while True:
     if not raw or raw == read:
         break
     read = data
+subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "tell.py"), "state/ratings.json"])

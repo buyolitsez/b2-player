@@ -4,8 +4,9 @@ import time
 
 import pytest
 
-from conftest import DAY, NOW, from_device, plays, stops, until, written
+from conftest import DAY, NOW, changed, from_device, plays, stops, until, written
 from library import FIRST, LIKED, LONG, SECOND
+from phone import DATA
 
 
 def shows(phone, text):
@@ -208,6 +209,13 @@ def test_likes_while_the_computer_likes_too(bucket, mac, phone):
     bucket.meanwhile[likes] = lambda: bucket.put_json(likes, {"added": [SECOND[1]], "removed": []})
     phone.like_from_shade()
     until("both likes are there", lambda: bucket.get_json(likes)["added"] == [FIRST[1], SECOND[1]])
+    until("both likes are in cmus", lambda: all(t in (mac.home / ".cache/cmus-b2/likes").read_text() for t in (FIRST[1], SECOND[1])), 15)
+
+
+def test_a_playlist_from_a_computer_is_on_the_phone_at_once(bucket, phone):
+    time.sleep(10)  # the phone has connected and read all there was
+    changed(bucket, "state/playlists.json", {"version": 1, "playlists": [{"id": "one", "name": "From cmus", "tracks": FIRST[:2], "updated": 1}]})
+    until("the playlist is on the phone", lambda: "From cmus" in phone.shell(f"cat {DATA}/shared_prefs/playlists.xml || true"), 15)
 
 
 def test_a_track_stays_held_while_the_queue_changes(bucket, phone):

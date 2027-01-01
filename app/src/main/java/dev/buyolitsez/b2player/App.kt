@@ -363,7 +363,7 @@ class App : Application() {
         AppLog.init(this, prefs.verboseLogs.value)
         b2 = B2(this)
         signals = Signals(this)
-        b2.onUpload = { if (it.startsWith("state/")) signals.changed(it) }
+        b2.onUpload = { if (it.startsWith("state/") || it == Signals.CATALOG) signals.changed(it) }
         playlists = Playlists(this)
         ratings = Ratings(this)
         obsessions = Obsessions(this)

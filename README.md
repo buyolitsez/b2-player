@@ -145,8 +145,9 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
 - The players tell each other at once who plays and which file in `state/` they changed (`Signals.kt`, `tell()` in the cmus
   fork), over an [ntfy](https://ntfy.sh) server of one's own: `state/signal.json` has its address, a topic and a token that may
   read and write it. The files stay in the bucket. A player reads them on such a message and once as it connects, the
-  phone being connected only with the app open or playing. Without a server or a connection they look in the bucket every few
-  seconds, the phone in the background once a minute on mobile data.
+  phone being connected only with the app open or playing. Without a server or a connection they look in the bucket: for
+  who plays every few seconds, the phone in the background once a minute on mobile data, and for likes, ratings, playlists and
+  the catalog once a minute. The scripts here that write such a file tell the players with `tools/tell.py`.
 
 - Playlists, `.m3u` import (e.g. from Musicolet): tracks are matched by file name and folder, then by `#EXTINF` "artist - title".
 - A play counts after half the track or 4 minutes (tracks shorter than 30 s don't count); the same rule applies
