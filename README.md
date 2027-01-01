@@ -28,6 +28,7 @@ prepared in advance by a script on the computer that holds the library.
   state/history.tsv        listening history: time, track id and device (phone, mac, arch; none on old lines)
   state/now-playing.json   the session playing now: played tracks, current track, the rest and the position, from the phone or cmus
   state/sessions.json      Recently played: the last 50 sessions before it, same shape
+  state/signal.json        where the players tell each other what changed: the "url", "topic" and "token" of an ntfy server
   state/tags.json          tag edits made on the phone, not yet written to files
   logs/<date>.log          phone log, once a day and after errors
 ```
@@ -141,6 +142,11 @@ ALAC and anything else the platform can't decode goes through `org.jellyfin.medi
   with its name, the device and where it stopped. A row shows the artists and the next tracks, its button the whole
   queue. A tap goes on from there; a queue longer than the 1000 tracks kept
   (the shuffled library) is built again from its album, playlist, likes or library.
+- The players tell each other at once who plays and which file in `state/` they changed (`Signals.kt`, `tell()` in the cmus
+  fork), over an [ntfy](https://ntfy.sh) server of one's own: `state/signal.json` has its address, a topic and a token that may
+  read and write it. The files stay in the bucket. A player reads them on such a message and once as it connects, the
+  phone being connected only with the app open or playing. Without a server or a connection they look in the bucket every few
+  seconds, the phone in the background once a minute on mobile data.
 
 - Playlists, `.m3u` import (e.g. from Musicolet): tracks are matched by file name and folder, then by `#EXTINF` "artist - title".
 - A play counts after half the track or 4 minutes (tracks shorter than 30 s don't count); the same rule applies

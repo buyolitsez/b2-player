@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import threading
@@ -7,12 +8,17 @@ from pathlib import Path
 import pytest
 
 import fake_b2
+import fake_ntfy
 import library
 from computer import Computer
 
 NOW = "state/now-playing.json"
 SCREENS = Path(__file__).parent / "screens"  # the phone at the end of each test
 DAY = 24 * 3600 * 1000
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "without_signals: the players look in the bucket from time to time instead")
 
 
 def pytest_addoption(parser):
@@ -50,10 +56,11 @@ def written(bucket, device, playing=True):
 
 
 def from_device(bucket, device, queue, past=(), playing=False, position=60, age=0, **more):
-    """The device played the queue, as it writes that."""
+    """The device played the queue, as it writes that and tells the others."""
     now = int(time.time() * 1000) - age
     bucket.put_json(NOW, {"version": 1, "track": queue[0], "past": list(past), "queue": list(queue), "position_ms": position * 1000, "playing": playing,
                           "time": now, "device": device, "session": now - 1000, "name": "Test", "source": "", "shuffle": False, **more})
+    fake_ntfy.publish(json.dumps({"by": device, "file": NOW}))
 
 
 class Watcher:
@@ -103,13 +110,13 @@ def world(tmp_path_factory, request):
     bucket = fake_b2.Bucket()
     (folder / "music").mkdir()
     library.fill(bucket, folder / "music")
-    port = fake_b2.serve(bucket)
+    port, signals = fake_b2.serve(bucket), fake_ntfy.serve()
     sound = subprocess.Popen(["pulseaudio", "-n", "--daemonize=no", "--exit-idle-time=-1", "--use-pid-file=no", "--load=module-null-sink",
                               f"--load=module-native-protocol-unix socket={folder}/pulse"], stderr=subprocess.DEVNULL)
     until("the sound server runs", (folder / "pulse").exists)
     cmus = Path(request.config.getoption("--cmus")).resolve()
     computers = [Computer(name, folder, cmus, folder / "music", port) for name in ("mac", "arch")]
-    yield bucket, computers, port
+    yield bucket, computers, port, signals
     sound.terminate()
     sound.wait()
 
@@ -117,16 +124,18 @@ def world(tmp_path_factory, request):
 @pytest.fixture(scope="session")
 def installed_phone(world, request):
     from phone import Phone
-    return Phone(request.config.getoption("--apk"), world[2])
+    return Phone(request.config.getoption("--apk"), *world[2:])
 
 
 @pytest.fixture
-def bucket(world):
-    """The bucket with the music, nothing played yet."""
+def bucket(world, request):
+    """The bucket with the music, nothing played yet; for a test marked without_signals the players find no server for them."""
     bucket = world[0]
     bucket.remove("state/")
     bucket.unreachable = ()
     bucket.put_json("state/likes.json", {"added": [], "removed": []})
+    if not request.node.get_closest_marker("without_signals"):
+        bucket.put_json("state/signal.json", {"url": f"http://localhost:{world[3]}", "topic": fake_ntfy.TOPIC, "token": "token"})
     return bucket
 
 
@@ -173,7 +182,8 @@ def one_plays(request, bucket, computers):
         SCREENS.mkdir(exist_ok=True)
         devices[-1].screenshot(SCREENS / f"{request.node.name}.png")
     print(watcher.report())
+    print(f"Together for {watcher.longest_together():.1f} s")
     print(f"{NOW}: {bucket.get_json(NOW)}")
     for d in devices:
         print(d.log() if d.name == "phone" else f"{d.name}: {d.screen().rstrip().splitlines()[-1:]}")
-    assert watcher.longest_together() < 10
+    assert watcher.longest_together() < (10 if request.node.get_closest_marker("without_signals") else 4)

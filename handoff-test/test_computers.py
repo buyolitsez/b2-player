@@ -20,7 +20,8 @@ def test_play_on_the_other_computer(bucket, mac, arch):
     assert h["past"] + h["queue"] == FIRST
 
 
-def test_a_track_chosen_on_one_computer_stops_the_other(bucket, mac, arch):
+@pytest.mark.parametrize("signals", [True, pytest.param(False, marks=pytest.mark.without_signals)])
+def test_a_track_chosen_on_one_computer_stops_the_other(bucket, mac, arch, signals):
     arch.play(FIRST[0])
     plays(arch, FIRST[0])
     written(bucket, "arch")

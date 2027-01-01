@@ -2,6 +2,8 @@
 import re
 import time
 
+import pytest
+
 from conftest import DAY, NOW, from_device, plays, stops, until, written
 from library import FIRST, LIKED, LONG, SECOND
 
@@ -125,7 +127,8 @@ def test_play_from_the_shade_stops_the_computer(bucket, arch, phone):
     assert phone.state()[0]
 
 
-def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone):
+@pytest.mark.parametrize("signals", [True, pytest.param(False, marks=pytest.mark.without_signals)])
+def test_the_phone_in_the_background_stops_for_the_computer(bucket, mac, phone, signals):
     phone.play_album("First")
     plays(phone, FIRST[0])
     written(bucket, "phone")

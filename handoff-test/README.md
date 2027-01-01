@@ -10,6 +10,7 @@ GitHub runs them on every pull request of this repository and of the cmus fork (
 | File | What |
 |---|---|
 | `fake_b2.py` | the bucket and the part of the B2 API that the app, rclone and `cmus-b2-now` use |
+| `fake_ntfy.py` | the server that the players tell each other through what changed |
 | `library.py` | the music: three albums of the same quiet three minutes, and their catalog |
 | `computer.py` | a cmus in tmux, with its own home and processes, set up as on the Mac and Arch |
 | `phone.py` | the app in the emulator: its settings, taps, and what its media session plays |

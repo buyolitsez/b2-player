@@ -32,6 +32,12 @@ class Handoffs(private val app: App) {
     /** Set before a play: the computer this play takes over from, which stops once it sees it. */
     @Volatile var from: String? = null
 
+    /** The computer to tell to stop once this phone sounds, not before, so nothing goes quiet. */
+    @Volatile private var tell: String? = null
+
+    /** The player here started to sound. */
+    fun sounds() { tell?.let(app.signals::stop); tell = null }
+
     /** What the last write of a play here said, and when; null when it failed or something else was written last. */
     private class Played(val queue: List<String>, val positionMs: Long, val time: Long, val to: String?)
     @Volatile private var played: Played? = null
@@ -70,6 +76,7 @@ class Handoffs(private val app: App) {
         played = said
         val from = from.takeIf { playing }
         if (playing) this.from = null
+        tell = from.takeIf { to == null }
         if (to != null || from != null) {
             sentAt = now
             stopping = from
@@ -102,6 +109,7 @@ class Handoffs(private val app: App) {
                         sentAt = now
                         stopping = device
                         json.put("from", device)
+                        app.signals.stop(device!!)
                     }
                 }
                 val id = b2.upload(KEY, json.toString(1).toByteArray(), "application/json")
@@ -387,9 +395,10 @@ class Remote(private val ui: Ui) {
     /**
      * When to look at what the other device plays next, while the app is open: every 2 s while this phone does not
      * play, so a play, pause or skip there shows at once (one small read with the kept sign-in); once a minute
-     * while this phone plays.
+     * while this phone plays. Not at all while connected to [Signals], which say when there is something new.
      */
     fun nextCheck(last: Long): Long = when {
+        app.signals.connected -> Long.MAX_VALUE
         // sent to cmus or taken from it a moment ago: its answer shows at once
         System.currentTimeMillis() - app.handoffs.sentAt < 30_000 -> last + 1000
         ui.playing -> last + 60_000

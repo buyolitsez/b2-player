@@ -134,6 +134,7 @@ class App : Application() {
     lateinit var obsessions: Obsessions
     lateinit var history: History
     lateinit var handoffs: Handoffs
+    lateinit var signals: Signals
     lateinit var sessions: Sessions
     lateinit var lastFm: LastFm
     lateinit var audioFx: AudioFx
@@ -361,6 +362,8 @@ class App : Application() {
         prefs = Prefs(this)
         AppLog.init(this, prefs.verboseLogs.value)
         b2 = B2(this)
+        signals = Signals(this)
+        b2.onUpload = { if (it.startsWith("state/")) signals.changed(it) }
         playlists = Playlists(this)
         ratings = Ratings(this)
         obsessions = Obsessions(this)

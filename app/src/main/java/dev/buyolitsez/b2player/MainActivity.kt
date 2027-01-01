@@ -83,6 +83,7 @@ import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
@@ -91,6 +92,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
@@ -155,21 +157,24 @@ class MainActivity : ComponentActivity() {
                 try { awaitCancellation() } finally { cm.unregisterNetworkCallback(callback) }
             }
         }
-        // What cmus plays, on return to the app and then as often as Remote.nextCheck says.
+        // What cmus plays, on return to the app, when a computer says it changed, and else as often as Remote.nextCheck says.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 var last = 0L
+                val news = Channel<Unit>(Channel.CONFLATED)
+                launch { app.signals.all.collect { if (it.news(Handoffs.KEY)) news.trySend(Unit) } }
                 while (true) {
-                    if (System.currentTimeMillis() >= ui.remote.nextCheck(last)) {
+                    if (last == 0L || withTimeoutOrNull(1000) { news.receive() } != null || System.currentTimeMillis() >= ui.remote.nextCheck(last)) {
                         last = System.currentTimeMillis()
                         runCatching { withContext(Dispatchers.IO) { app.handoffs.check(app.b2) } }
                             .onSuccess { h -> h?.let(ui.remote::takeOver) }
                             .onFailure { e ->
                                 if (e is CancellationException) throw e  // the app left the screen
                                 if (!isNetworkError(e)) AppLog.w("handoff", "Now playing fetch failed", e)
+                                last = 0  // looks again
+                                delay(1000)
                             }
                     }
-                    delay(1000)
                 }
             }
         }
